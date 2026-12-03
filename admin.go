@@ -17,15 +17,80 @@ import (
 
 // ---------- plans & payments ----------
 
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	if neg {
+		return "-" + string(b)
+	}
+	return string(b)
+}
+
+func joinComma(parts []string) string {
+	out := ""
+	for i, p := range parts {
+		if i > 0 {
+			out += ", "
+		}
+		out += p
+	}
+	return out
+}
+
 func handlePlans(w http.ResponseWriter, r *http.Request) {
 	storeMu.Lock()
 	defer storeMu.Unlock()
 	s := store.Settings
+	cfg := planConfigs()
+	featText := func(c PlanConfig) []string {
+		daily := "আনলিমিটেড ভিডিও"
+		if c.DailyJobs < 9999 {
+			daily = "দিনে " + itoa(c.DailyJobs) + "টি ভিডিও"
+		}
+		out := []string{"প্রতি ভিডিওতে " + itoa(c.MaxReels) + "টি রিলস", daily, itoa(c.MaxQuality) + "p কোয়ালিটি"}
+		if c.Story {
+			out = append(out, "স্টোরি সামারি — ৩ ঘণ্টার মুভি থেকেও মূল অংশের ভিডিও")
+		}
+		f := c.Features
+		var on []string
+		if f.Subtitles {
+			on = append(on, "সাবটাইটেল")
+		}
+		if f.Music {
+			on = append(on, "মিউজিক")
+		}
+		if f.Logo {
+			on = append(on, "লোগো")
+		}
+		if f.AICaption {
+			on = append(on, "AI ক্যাপশন")
+		}
+		if f.Effects {
+			on = append(on, "ইফেক্ট")
+		}
+		if f.Batch {
+			on = append(on, "ব্যাচ মোড")
+		}
+		if len(on) > 0 {
+			out = append(out, "ফিচার: "+joinComma(on))
+		}
+		return out
+	}
 	writeJSON(w, 200, map[string]any{
 		"plans": []map[string]any{
-			{"id": "free", "name": "Free", "price": 0, "features": []string{"প্রতি ভিডিওতে ৪টি রিলস", "দিনে ৩টি ভিডিও", "720p কোয়ালিটি", "AI হাইলাইট ফাইন্ডার", "লোগো ও ব্যাকগ্রাউন্ড মিউজিক"}},
-			{"id": "pro", "name": "Pro", "price": s.ProPrice, "features": []string{"প্রতি ভিডিওতে ৮টি রিলস", "দিনে ২০টি ভিডিও", "1080p কোয়ালিটি", "সব এডিটর টুল", "পাবলিশ শিডিউলার", "প্রায়োরিটি রেন্ডার"}},
-			{"id": "agency", "name": "Agency Unlimited", "price": s.AgencyPrice, "features": []string{"আনলিমিটেড ভিডিও ও রিলস (১২টি)", "স্টোরি সামারি — ৩ ঘণ্টার মুভি থেকেও মূল অংশের ভিডিও", "1080p + সব প্রিমিয়াম ফিচার", "সবার আগে রেন্ডার (প্রায়োরিটি)", "অ্যানালিটিক্স + অটো পাবলিশ কিউ"}},
+			{"id": "free", "name": "Free", "price": 0, "features": featText(cfg["free"])},
+			{"id": "pro", "name": "Pro", "price": s.ProPrice, "features": featText(cfg["pro"])},
+			{"id": "agency", "name": "Agency Unlimited", "price": s.AgencyPrice, "features": featText(cfg["agency"])},
 		},
 		"payment": map[string]any{
 			"bkashNumber": s.BkashNumber, "nagadNumber": s.NagadNumber, "stripeLink": s.StripeLink,

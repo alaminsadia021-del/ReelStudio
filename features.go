@@ -337,6 +337,10 @@ func handleCaptions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "লগইন করুন")
 		return
 	}
+	if !featuresFor(u).AICaption {
+		writeErr(w, 403, "AI ক্যাপশন আপনার প্ল্যানে বন্ধ আছে — আপগ্রেড করলে চালু হবে")
+		return
+	}
 	id, _ := strconv.Atoi(r.PathValue("id"))
 	var req struct {
 		Idx int `json:"idx"`
@@ -469,6 +473,10 @@ func handleMakeThumbnail(w http.ResponseWriter, r *http.Request) {
 	u := authUser(r)
 	if u == nil {
 		writeErr(w, 401, "লগইন করুন")
+		return
+	}
+	if !featuresFor(u).Thumbnail {
+		writeErr(w, 403, "থাম্বনেইল মেকার আপনার প্ল্যানে বন্ধ আছে — আপগ্রেড করলে চালু হবে")
 		return
 	}
 	id, _ := strconv.Atoi(r.PathValue("id"))
@@ -670,6 +678,10 @@ func handleSaveBrand(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "লগইন করুন")
 		return
 	}
+	if !featuresFor(u).BrandKit {
+		writeErr(w, 403, "ব্র্যান্ড কিট আপনার প্ল্যানে বন্ধ আছে — আপগ্রেড করলে চালু হবে")
+		return
+	}
 	brandDir := filepath.Join(dataDir, "brand", strconv.Itoa(u.ID))
 	_ = os.MkdirAll(brandDir, 0o755)
 	mr, err := r.MultipartReader()
@@ -791,6 +803,11 @@ func handleBatchJobs(w http.ResponseWriter, r *http.Request) {
 	if len(urls) > 20 {
 		urls = urls[:20]
 	}
+	feats := featuresFor(u)
+	if !feats.Batch {
+		writeErr(w, 403, "ব্যাচ মোড আপনার প্ল্যানে বন্ধ আছে — আপগ্রেড করলে চালু হবে")
+		return
+	}
 	mode := req.Mode
 	if mode != "story" {
 		mode = "reels"
@@ -846,7 +863,7 @@ func handleBatchJobs(w http.ResponseWriter, r *http.Request) {
 		job := Job{
 			ID: store.NextJobID, UserID: u.ID, SourceType: "url", Source: url,
 			Platform: platformOf(url), Mode: mode, Aspect: aspect, Quality: quality,
-			ReelLen: reelLen, ReelCount: 4, StoryMins: storyMins, Fit: fit, CropX: "center",
+			ReelLen: reelLen, ReelCount: lim.MaxReels, StoryMins: storyMins, Fit: fit, CropX: "center",
 			MusicVol: 0.25, KeepAudio: true, LogoPos: "br", LogoSize: 18, LogoOpacity: 1,
 			TextPos: "bottom", LiveMinutes: req.LiveMinutes,
 			Subtitles: req.Subtitles, SubLang: req.SubLang, Speed: speed,
@@ -854,10 +871,7 @@ func handleBatchJobs(w http.ResponseWriter, r *http.Request) {
 			Status: "queued", Stage: "সারিতে আছে…",
 			CreatedAt: time.Now().Format("2006-01-02 15:04"),
 		}
-		if job.ReelCount > lim.MaxReels {
-			job.ReelCount = lim.MaxReels
-		}
-		if req.UseBrand && brand != nil {
+		if req.UseBrand && feats.BrandKit && brand != nil {
 			if brand.LogoFile != "" {
 				job.LogoFile = brand.LogoFile
 			}
@@ -870,6 +884,7 @@ func handleBatchJobs(w http.ResponseWriter, r *http.Request) {
 			job.LogoOpacity = brand.LogoOpacity
 			job.MusicVol = brand.MusicVol
 		}
+		applyFeatures(&job, feats)
 		store.NextJobID++
 		store.Jobs = append(store.Jobs, job)
 		created = append(created, job.ID)

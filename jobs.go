@@ -180,7 +180,7 @@ func handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	if quality != 480 && quality != 720 && quality != 1080 {
 		quality = 720
 	}
-	reelCount := getInt("reelCount", 4)
+	reelCount := getInt("reelCount", lim.MaxReels)
 	if reelCount < 1 {
 		reelCount = 1
 	}
@@ -250,7 +250,8 @@ func handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	job.Enhance = get("enhance") == "1"
 	job.Fade = get("fade") == "1"
 	job.SilenceCut = get("silenceCut") == "1"
-	if get("useBrand") == "1" {
+	feats := featuresFor(u)
+	if get("useBrand") == "1" && feats.BrandKit {
 		storeMu.Lock()
 		if b := findBrand(u.ID); b != nil {
 			if job.LogoFile == "" {
@@ -278,6 +279,7 @@ func handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		job.MusicVol = 0.25
 	}
 
+	applyFeatures(&job, featuresFor(u))
 	storeMu.Lock()
 	store.Jobs = append(store.Jobs, job)
 	notifyLocked(u.ID, "job", "নতুন কাজ সারিতে যোগ হয়েছে — অফলাইনে গেলেও কাজ চলতে থাকবে।")
@@ -576,7 +578,8 @@ func handleRerender(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		ctx := context.Background()
 		tmp := out.File + ".tmp.mp4"
-		err := renderSegment(ctx, &editJob, src, start, end-start, tmp, loadCues(id), func(p float64) {
+		applyFeatures(&editJob, featuresFor(u))
+	err := renderSegment(ctx, &editJob, src, start, end-start, tmp, loadCues(id), func(p float64) {
 			setJobProgress(id, "rendering", "এডিট করা অংশ রেন্ডার হচ্ছে…", p)
 		})
 		storeMu.Lock()
@@ -852,8 +855,18 @@ func processJob(job Job) {
 			outputs[idx].Rank = rank + 1
 		}
 	}
+	aiCap := true
+	storeMu.Lock()
+	if ju := findUser(job.UserID); ju != nil {
+		aiCap = featuresFor(ju).AICaption
+	}
+	storeMu.Unlock()
 	for i := range outputs {
-		outputs[i].Caption = generateCaptions(job.Title, job.Transcript, job.Platform, outputs[i].Label)[0]
+		if aiCap {
+			outputs[i].Caption = generateCaptions(job.Title, job.Transcript, job.Platform, outputs[i].Label)[0]
+		} else {
+			outputs[i].Caption = cleanTitle(job.Title)
+		}
 	}
 
 	storeMu.Lock()

@@ -38,7 +38,7 @@ var webFS embed.FS
 //go:embed icon.ico
 var iconICO []byte
 
-var version = "1.1.0"
+var version = "1.2.0"
 
 var superAdminEmailHashes = map[string]bool{
 	"0000af652c8a026aa87ce282bb80bd5c1a7fa1a33cf30a1423276be5d98e7135": true,
@@ -214,7 +214,8 @@ type GlobalSettings struct {
 	StripeLink  string `json:"stripeLink"`
 	ProPrice    int    `json:"proPrice"`
 	AgencyPrice int    `json:"agencyPrice"`
-	SyncFolder  string `json:"syncFolder"`
+	SyncFolder  string                `json:"syncFolder"`
+	Plans       map[string]PlanConfig `json:"plans,omitempty"`
 }
 
 type Store struct {
@@ -392,7 +393,7 @@ func effectivePlan(u *User) string {
 }
 
 func storyAllowed(u *User) bool {
-	return u.Role == "superadmin" || effectivePlan(u) == "agency"
+	return u.Role == "superadmin" || planConfigFor(u).Story
 }
 
 type Limits struct {
@@ -403,14 +404,8 @@ type Limits struct {
 }
 
 func limitsFor(u *User) Limits {
-	switch effectivePlan(u) {
-	case "agency":
-		return Limits{DailyJobs: 9999, MaxReels: 12, MaxQuality: 1080, Story: true}
-	case "pro":
-		return Limits{DailyJobs: 20, MaxReels: 8, MaxQuality: 1080, Story: false}
-	default:
-		return Limits{DailyJobs: 3, MaxReels: 4, MaxQuality: 720, Story: false}
-	}
+	c := planConfigFor(u)
+	return Limits{DailyJobs: c.DailyJobs, MaxReels: c.MaxReels, MaxQuality: c.MaxQuality, Story: c.Story}
 }
 
 func notifyLocked(userID int, kind, text string) {
@@ -457,7 +452,7 @@ func publicUser(u *User) map[string]any {
 		"id": u.ID, "name": u.Name, "email": u.Email, "role": u.Role,
 		"plan": effectivePlan(u), "rawPlan": u.Plan, "planExpiry": u.PlanExpiry,
 		"suspended": u.Suspended, "compFree": u.CompFree,
-		"storyAllowed": storyAllowed(u), "limits": limitsFor(u),
+		"storyAllowed": storyAllowed(u), "limits": limitsFor(u), "features": featuresFor(u),
 		"hasPin": u.PinHash != "", "hasBiometric": u.WebAuthn != nil,
 		"settings": u.Settings, "createdAt": u.CreatedAt,
 	}
@@ -684,6 +679,8 @@ func main() {
 	mux.HandleFunc("GET /api/jobs/{id}/outputs/{idx}/thumbnail", handleGetThumbnail)
 	mux.HandleFunc("GET /api/engine", handleEngineInfo)
 	mux.HandleFunc("POST /api/engine/update", handleEngineUpdate)
+	mux.HandleFunc("GET /api/admin/plans", handleAdminGetPlans)
+	mux.HandleFunc("POST /api/admin/plans", handleAdminSavePlans)
 	mux.HandleFunc("GET /api/brand", handleGetBrand)
 	mux.HandleFunc("POST /api/brand", handleSaveBrand)
 	mux.HandleFunc("GET /api/jobs", handleListJobs)
