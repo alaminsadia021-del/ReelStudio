@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # ReelStudio AI build script — used by CI and for local builds.
-# Usage: bash scripts/build.sh [version]   e.g. bash scripts/build.sh v1.1.0
+# Usage: bash scripts/build.sh [version]   e.g. bash scripts/build.sh v1.0.0
 # Phases (RS_PHASE): full (default) | app (exe only) | installer (reuse dist/ReelStudio.exe)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${1:-v1.1.0}"
+VERSION="${1:-v1.0.0}"
 VERSION_NUM="${VERSION#v}"
 echo "Building ReelStudio AI $VERSION"
 
@@ -63,6 +63,13 @@ if [ "${RS_PHASE:-full}" = "app" ]; then
   exit 0
 fi
 
+# --- Browser extension CRX (for registry auto-install) ---
+echo "Packing extension CRX..."
+go run ./tools/packcrx.go extension dist/extension-key.pem dist/ReelStudio-Extension.crx dist/extension-id.txt
+EXT_ID="$(cat dist/extension-id.txt)"
+EXT_VERSION="$(python3 -c "import json;print(json.load(open('extension/manifest.json'))['version'])")"
+echo "Extension ID: $EXT_ID (v$EXT_VERSION)"
+
 # --- Payload + installer ---
 echo "Packaging installer..."
 rm -rf dist/payload && mkdir -p dist/payload
@@ -70,9 +77,76 @@ cp dist/ReelStudio.exe dist/yt-dlp.exe dist/ffmpeg.exe dist/payload/
 cp README.txt dist/payload/
 printf "%s" "$VERSION_NUM" > dist/payload/version.txt
 cp -r extension dist/payload/extension
+cp dist/ReelStudio-Extension.crx dist/payload/extension/
 (cd dist/payload && zip -qr ../../installer/payload.zip .)
-(cd installer && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -w -X main.setupVersion=$VERSION_NUM" -o ../dist/ReelStudio-Setup.exe .)
+(cd installer && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -w -X main.setupVersion=$VERSION_NUM -X main.extID=$EXT_ID -X main.extVersion=$EXT_VERSION" -o ../dist/ReelStudio-Setup.exe .)
 
-(cd extension && zip -qr ../dist/ReelStudio-Extension.zip .)
-ls -lh dist/ReelStudio.exe dist/ReelStudio-Setup.exe dist/ReelStudio-Extension.zip
+# --- Extension zip (unpacked folder + crx) ---
+rm -rf dist/extzip && mkdir -p dist/extzip
+cp -r extension/* dist/extzip/
+cp dist/ReelStudio-Extension.crx dist/extzip/
+(cd dist/extzip && zip -qr ../ReelStudio-Extension.zip .)
+
+# --- Portable zip ---
+echo "Packaging portable..."
+rm -rf dist/portable && mkdir -p dist/portable/ReelStudio-Portable
+cp dist/ReelStudio.exe dist/yt-dlp.exe dist/ffmpeg.exe dist/portable/ReelStudio-Portable/
+printf "ReelStudio portable mode: data and videos stay in this folder.\r\n" > dist/portable/ReelStudio-Portable/portable.txt
+cp README.txt dist/portable/ReelStudio-Portable/
+cp -r extension dist/portable/ReelStudio-Portable/extension
+cp dist/ReelStudio-Extension.crx dist/portable/ReelStudio-Portable/extension/
+python3 - "$EXT_ID" "$EXT_VERSION" <<'PYEOF'
+import sys
+ext_id, ext_ver = sys.argv[1], sys.argv[2]
+add = f"""@echo off
+echo ReelStudio browser extension auto-add...
+set "CRX=%~dp0extension\ReelStudio-Extension.crx"
+if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" (
+  reg add "HKCU\Software\Google\Chrome\Extensions\{ext_id}" /v path /t REG_SZ /d "%CRX%" /f >nul
+  reg add "HKCU\Software\Google\Chrome\Extensions\{ext_id}" /v version /t REG_SZ /d "{ext_ver}" /f >nul
+  echo Chrome: done
+)
+if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" (
+  reg add "HKCU\Software\Microsoft\Edge\Extensions\{ext_id}" /v path /t REG_SZ /d "%CRX%" /f >nul
+  reg add "HKCU\Software\Microsoft\Edge\Extensions\{ext_id}" /v version /t REG_SZ /d "{ext_ver}" /f >nul
+  echo Edge: done
+)
+if exist "%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe" (
+  reg add "HKCU\Software\BraveSoftware\Brave-Browser\Extensions\{ext_id}" /v path /t REG_SZ /d "%CRX%" /f >nul
+  reg add "HKCU\Software\BraveSoftware\Brave-Browser\Extensions\{ext_id}" /v version /t REG_SZ /d "{ext_ver}" /f >nul
+  echo Brave: done
+)
+echo.
+echo Browser restart korle extension jog korar prompt ashbe - "Add extension" chapben.
+pause
+"""
+remove = f"""@echo off
+echo ReelStudio browser extension remove...
+reg delete "HKCU\Software\Google\Chrome\Extensions\{ext_id}" /f >nul 2>&1
+reg delete "HKCU\Software\Microsoft\Edge\Extensions\{ext_id}" /f >nul 2>&1
+reg delete "HKCU\Software\BraveSoftware\Brave-Browser\Extensions\{ext_id}" /f >nul 2>&1
+echo Done. Browser thekeo chrome://extensions page-e giye extension-ti soriye din.
+pause
+"""
+readme = """ReelStudio AI — Portable
+========================
+
+1. ReelStudio.exe double-click kore chalan — install lagbe na.
+2. Account, history, settings — sob ei folder-er "data" folder-e thakbe.
+   Toiri video "Videos" folder-e save hobe. Folder-ti onno drive/pendrive-e
+   nileo sob sathe jabe.
+3. Browser extension jog korte "Add-Extension.bat" ekbar chalan, tarpor
+   browser restart kore "Add extension" prompt-e click korun.
+   Extension sorate "Remove-Extension.bat" chalan.
+   Note: folder sorale (move korle) Add-Extension.bat abar chalate hobe.
+4. Super admin email diye register korlei Agency Unlimited + admin panel paben.
+"""
+base = "dist/portable/ReelStudio-Portable/"
+open(base + "Add-Extension.bat", "w", newline="\r\n").write(add)
+open(base + "Remove-Extension.bat", "w", newline="\r\n").write(remove)
+open(base + "README-PORTABLE.txt", "w", newline="\r\n").write(readme)
+PYEOF
+(cd dist/portable && zip -qr ../ReelStudio-Portable.zip ReelStudio-Portable)
+
+ls -lh dist/ReelStudio.exe dist/ReelStudio-Setup.exe dist/ReelStudio-Extension.zip dist/ReelStudio-Portable.zip
 echo "Build complete: ReelStudio AI $VERSION"

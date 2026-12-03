@@ -93,3 +93,4 @@ jobs:
           files: |
             dist/ReelStudio-Setup.exe
             dist/ReelStudio-Extension.zip
+            dist/ReelStudio-Portable.zip

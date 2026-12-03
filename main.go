@@ -56,6 +56,7 @@ var (
 	dataDir    string
 	jobsDir    string
 	outputRoot string
+	portable   bool
 	fontPath   string
 	ytdlpPath  string
 	ffmpegPath string
@@ -590,19 +591,29 @@ func main() {
 	} else {
 		exeDir, _ = os.Getwd()
 	}
+	// Portable mode: portable.txt beside the exe (or RS_PORTABLE=1) keeps
+	// all data and outputs inside the exe folder — no install needed.
+	if _, err := os.Stat(filepath.Join(exeDir, "portable.txt")); err == nil || os.Getenv("RS_PORTABLE") == "1" {
+		portable = true
+	}
+	home, _ := os.UserHomeDir()
 	if *dataFlag != "" {
 		dataDir = *dataFlag
+	} else if portable {
+		dataDir = filepath.Join(exeDir, "data")
 	} else if la := os.Getenv("LOCALAPPDATA"); la != "" {
 		dataDir = filepath.Join(la, "ReelStudio")
 	} else {
-		home, _ := os.UserHomeDir()
 		dataDir = filepath.Join(home, ".reelstudio")
 	}
 	jobsDir = filepath.Join(dataDir, "jobs")
-	home, _ := os.UserHomeDir()
-	outputRoot = filepath.Join(home, "Videos", "ReelStudio")
-	if _, err := os.Stat(filepath.Join(home, "Videos")); err != nil {
-		outputRoot = filepath.Join(home, "Downloads", "ReelStudio")
+	if portable {
+		outputRoot = filepath.Join(exeDir, "Videos")
+	} else {
+		outputRoot = filepath.Join(home, "Videos", "ReelStudio")
+		if _, err := os.Stat(filepath.Join(home, "Videos")); err != nil {
+			outputRoot = filepath.Join(home, "Downloads", "ReelStudio")
+		}
 	}
 	_ = os.MkdirAll(jobsDir, 0o755)
 	_ = os.MkdirAll(outputRoot, 0o755)
@@ -661,7 +672,7 @@ func main() {
 		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"ok": true, "app": "ReelStudio", "version": version})
+		writeJSON(w, 200, map[string]any{"ok": true, "app": "ReelStudio", "version": version, "portable": portable})
 	})
 	mux.HandleFunc("POST /api/register", handleRegister)
 	mux.HandleFunc("POST /api/login", handleLogin)
