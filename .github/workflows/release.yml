@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.1.0)"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      # 1) Build the app (unsigned) on a GitHub-hosted runner.
+      - name: Build ReelStudio.exe
+        run: RS_PHASE=app bash scripts/build.sh "$RELEASE_TAG"
+
+      # 2) Sign ReelStudio.exe via SignPath (skipped until SignPath is set up).
+      - name: Upload unsigned ReelStudio.exe
+        id: upload-exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: reelstudio-exe-unsigned
+          path: dist/ReelStudio.exe
+      - name: Sign ReelStudio.exe with SignPath
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: reelstudio
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: reelstudio-exe
+          github-artifact-id: ${{ steps.upload-exe.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed-exe
+      - name: Use signed ReelStudio.exe
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        run: cp dist/signed-exe/ReelStudio.exe dist/ReelStudio.exe
+
+      # 3) Build the installer around the (signed) exe, then sign the installer.
+      - name: Build installer
+        run: RS_PHASE=installer bash scripts/build.sh "$RELEASE_TAG"
+      - name: Upload unsigned ReelStudio-Setup.exe
+        id: upload-setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: reelstudio-setup-unsigned
+          path: dist/ReelStudio-Setup.exe
+      - name: Sign ReelStudio-Setup.exe with SignPath
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: reelstudio
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: reelstudio-setup
+          github-artifact-id: ${{ steps.upload-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed-setup
+      - name: Use signed ReelStudio-Setup.exe
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        run: cp dist/signed-setup/ReelStudio-Setup.exe dist/ReelStudio-Setup.exe
+
+      # 4) Publish the GitHub Release.
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ReelStudio AI ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          body: |
+            Download **ReelStudio-Setup.exe** below and run it to install or update ReelStudio AI on Windows. Updates install in place over older versions — your account and videos stay intact.
+
+            This project uses the SignPath Foundation for code signing. Free code signing provided by SignPath.io, certificate by SignPath Foundation. Until the first signed release is published, Windows SmartScreen may show a warning for the unsigned installer — choose **More info → Run anyway**.
+          files: |
+            dist/ReelStudio-Setup.exe
+            dist/ReelStudio-Extension.zip

@@ -1,0 +1,40 @@
+{
+  "FixedFileInfo": {
+    "FileFlags": "00",
+    "FileFlagsMask": "3f",
+    "FileOS": "040004",
+    "FileSubType": "00",
+    "FileType": "01",
+    "FileVersion": {
+      "Major": 1,
+      "Minor": 1,
+      "Patch": 0,
+      "Build": 0
+    },
+    "ProductVersion": {
+      "Major": 1,
+      "Minor": 1,
+      "Patch": 0,
+      "Build": 0
+    }
+  },
+  "IconPath": "../icon.ico",
+  "ManifestPath": "",
+  "StringFileInfo": {
+    "Comments": "ReelStudio AI setup - installs or updates ReelStudio",
+    "CompanyName": "ReelStudio",
+    "FileDescription": "ReelStudio AI Setup",
+    "FileVersion": "1.1.0",
+    "InternalName": "ReelStudio-Setup",
+    "LegalCopyright": "",
+    "OriginalFilename": "ReelStudio-Setup.exe",
+    "ProductName": "ReelStudio AI",
+    "ProductVersion": "1.1.0"
+  },
+  "VarFileInfo": {
+    "Translation": {
+      "CharsetID": 1200,
+      "LangID": 1033
+    }
+  }
+}

@@ -1,0 +1,29 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Build ReelStudio AI (unsigned)
+        run: bash scripts/build.sh v0.0.0-dev
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: reelstudio-unsigned
+          path: |
+            dist/ReelStudio.exe
+            dist/ReelStudio-Setup.exe
+            dist/ReelStudio-Extension.zip
