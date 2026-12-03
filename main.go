@@ -77,6 +77,7 @@ type UserSettings struct {
 	Lang        string `json:"lang"`
 	Eco         bool   `json:"eco"`
 	NotifySound bool   `json:"notifySound"`
+	OutputFolder string `json:"outputFolder,omitempty"`
 }
 
 type WebAuthnCred struct {
@@ -167,6 +168,7 @@ type Job struct {
 	Duration    float64   `json:"duration"`
 	Energy      []float64 `json:"energy,omitempty"`
 	Scenes      []float64 `json:"scenes,omitempty"`
+	OutputDir   string    `json:"outputDir,omitempty"`
 	Outputs     []Output  `json:"outputs,omitempty"`
 	CreatedAt   string    `json:"createdAt"`
 	FinishedAt  string    `json:"finishedAt,omitempty"`
@@ -679,6 +681,8 @@ func main() {
 	mux.HandleFunc("POST /api/logout", handleLogout)
 	mux.HandleFunc("GET /api/me", handleMe)
 	mux.HandleFunc("POST /api/settings", handleUserSettings)
+	mux.HandleFunc("POST /api/settings/pick-folder", handlePickFolder)
+	mux.HandleFunc("POST /api/settings/open-folder", handleOpenOutputFolder)
 	mux.HandleFunc("POST /api/pin/set", handlePinSet)
 	mux.HandleFunc("POST /api/pin/unlock", handlePinUnlock)
 	mux.HandleFunc("GET /api/notifications", handleNotifs)
@@ -840,10 +844,10 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 func handleMe(w http.ResponseWriter, r *http.Request) {
 	u := authUser(r)
 	if u == nil {
-		writeJSON(w, 200, map[string]any{"user": nil, "version": version, "outputRoot": outputRoot})
+		writeJSON(w, 200, map[string]any{"user": nil, "version": version, "outputRoot": outputRoot, "defaultOutputRoot": outputRoot})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"user": publicUser(u), "version": version, "outputRoot": outputRoot})
+	writeJSON(w, 200, map[string]any{"user": publicUser(u), "version": version, "outputRoot": outputRootFor(u), "defaultOutputRoot": outputRoot})
 }
 
 func handleUserSettings(w http.ResponseWriter, r *http.Request) {
@@ -873,6 +877,18 @@ func handleUserSettings(w http.ResponseWriter, r *http.Request) {
 	if s.Accent == "" {
 		s.Accent = "#8b5cf6"
 	}
+	norm, nerr := normalizeOutputPath(s.OutputFolder)
+	if nerr != nil {
+		writeErr(w, 400, nerr.Error())
+		return
+	}
+	if norm != "" {
+		if err := ensureWritableDir(norm); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+	}
+	s.OutputFolder = norm
 	real.Settings = s
 	saveStoreLocked()
 	writeJSON(w, 200, map[string]any{"user": publicUser(real)})

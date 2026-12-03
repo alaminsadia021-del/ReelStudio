@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReelStudio সেটআপ</title>
+<style>
+@font-face{font-family:'Hind Siliguri';src:url('/font.ttf') format('truetype');font-weight:400 700}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Hind Siliguri',system-ui,sans-serif;background:linear-gradient(150deg,#17102e 0%,#1d1140 45%,#2a1152 100%);color:#f3efff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{width:640px;max-width:100%;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:28px 30px;backdrop-filter:blur(8px);box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.head{display:flex;align-items:center;gap:16px;margin-bottom:6px}
+.logo{width:58px;height:58px;border-radius:16px;background:linear-gradient(135deg,#8b5cf6,#ec4899);display:flex;align-items:center;justify-content:center;font-size:30px;flex:none;box-shadow:0 8px 24px rgba(236,72,153,.4)}
+h1{font-size:25px;font-weight:700;line-height:1.2}
+.sub{color:#c9bdf5;font-size:14px}
+.steps{display:flex;gap:6px;margin:18px 0 20px}
+.dot{flex:1;height:5px;border-radius:99px;background:rgba(255,255,255,.14);transition:background .3s}
+.dot.on{background:linear-gradient(90deg,#8b5cf6,#ec4899)}
+.lbl{display:block;font-size:14px;color:#d9d0ff;margin:14px 0 7px;font-weight:600}
+.inp{width:100%;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.28);color:#fff;font-family:inherit;font-size:15px;outline:none}
+.inp:focus{border-color:#a78bfa}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.btn{border:none;cursor:pointer;font-family:inherit;font-weight:700;font-size:15px;padding:12px 20px;border-radius:12px;background:linear-gradient(120deg,#8b5cf6,#ec4899);color:#fff;transition:transform .1s,opacity .2s}
+.btn:hover{transform:translateY(-1px)}
+.btn:disabled{opacity:.5;cursor:default;transform:none}
+.btn-ghost{background:rgba(255,255,255,.1);color:#e9e2ff;border:1px solid rgba(255,255,255,.16)}
+.btn-big{width:100%;padding:15px;font-size:17px;margin-top:18px}
+.muted{color:#bdb0ea;font-size:13px;line-height:1.6}
+.note{background:rgba(139,92,246,.14);border:1px solid rgba(139,92,246,.35);border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.6;margin-top:14px}
+.err{background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.6;margin-top:14px;color:#fecaca}
+.barwrap{height:16px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;margin:16px 0 8px}
+.bar{height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#8b5cf6,#ec4899);transition:width .25s}
+.log{background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.7;height:150px;overflow-y:auto;color:#d9d0ff;margin-top:12px}
+.browser{display:flex;align-items:center;gap:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:13px 15px;margin-top:10px}
+.browser .ic{font-size:24px}
+.browser .nm{font-weight:700;font-size:15px}
+.browser .st{font-size:13px;color:#bdb0ea}
+.switch{margin-left:auto;position:relative;width:48px;height:27px;flex:none}
+.switch input{opacity:0;width:0;height:0}
+.tr{position:absolute;inset:0;border-radius:99px;background:rgba(255,255,255,.18);transition:.2s;cursor:pointer}
+.tr:before{content:'';position:absolute;width:21px;height:21px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.2s}
+.switch input:checked + .tr{background:linear-gradient(120deg,#8b5cf6,#ec4899)}
+.switch input:checked + .tr:before{transform:translateX(21px)}
+.bigcheck{font-size:64px;text-align:center;margin:8px 0 4px}
+.center{text-align:center}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="head">
+    <div class="logo">🎬</div>
+    <div>
+      <h1>ReelStudio AI সেটআপ</h1>
+      <div class="sub">ভিডিও থেকে রিলস ও স্টোরি সামারি — সংস্করণ <span id="ver">1.0.0</span></div>
+    </div>
+  </div>
+  <div class="steps"><div class="dot on" id="d1"></div><div class="dot" id="d2"></div><div class="dot" id="d3"></div><div class="dot" id="d4"></div></div>
+
+  <!-- Step 1: folder -->
+  <div id="step1">
+    <div class="note hidden" id="updateNote"></div>
+    <label class="lbl">কোথায় ইনস্টল করবেন? (যেকোনো ড্রাইভ বেছে নিতে পারেন)</label>
+    <div class="row">
+      <input class="inp" id="dirInput" style="flex:1;min-width:260px">
+      <button class="btn btn-ghost" onclick="pickFolder()">📁 বেছে নিন</button>
+    </div>
+    <p class="muted" style="margin-top:8px">শুধু ড্রাইভ লিখলেও চলবে (যেমন D:) — ReelStudio ফোল্ডার তৈরি হয়ে যাবে। ডেস্কটপ ও Start Menu-তে শর্টকাট তৈরি হবে।</p>
+    <div class="err hidden" id="err1"></div>
+    <button class="btn btn-big" id="installBtn" onclick="startInstall()">ইনস্টল করুন ➜</button>
+  </div>
+
+  <!-- Step 2: progress -->
+  <div id="step2" class="hidden">
+    <label class="lbl" id="phaseLabel">ইনস্টল হচ্ছে…</label>
+    <div class="barwrap"><div class="bar" id="bar"></div></div>
+    <div class="row" style="justify-content:space-between"><span class="muted" id="curFile"></span><b id="pct">0%</b></div>
+    <div class="log" id="log"></div>
+    <div class="err hidden" id="err2"></div>
+    <button class="btn btn-ghost btn-big hidden" id="retryBtn" onclick="location.reload()">আবার চেষ্টা করুন</button>
+  </div>
+
+  <!-- Step 3: extension -->
+  <div id="step3" class="hidden">
+    <label class="lbl">🧩 ব্রাউজার এক্সটেনশন</label>
+    <p class="muted">এক্সটেনশন থাকলে যেকোনো ভিডিও পেজে রাইট-ক্লিক করে সরাসরি ReelStudio-তে পাঠাতে পারবেন। নিচের ব্রাউজারগুলোতে অটো যোগ করে দিচ্ছি — ব্রাউজার খুললে শুধু <b>"Add extension"</b> বোতামে একবার ক্লিক করবেন।</p>
+    <div id="browsers"></div>
+    <div id="extNone" class="note hidden">Chrome / Edge / Brave পাওয়া যায়নি। পরে ম্যানুয়ালি যোগ করতে ইনস্টল ফোল্ডারের <b>extension</b> ফোল্ডারটি chrome://extensions থেকে Load unpacked করুন।</div>
+    <div class="row" style="margin-top:16px">
+      <button class="btn" id="extBtn" onclick="doExtension()">এক্সটেনশন যোগ করুন</button>
+      <button class="btn btn-ghost" onclick="finish(false)">বাদ দিন</button>
+    </div>
+    <div id="extDone" class="hidden">
+      <div class="note" id="extMsg"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn btn-ghost" onclick="openBrowser()">🌐 ব্রাউজার খুলুন (প্রম্পট দেখতে)</button>
+        <button class="btn" onclick="finish(true)">পরের ধাপ ➜</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Step 4: done -->
+  <div id="step4" class="hidden center">
+    <div class="bigcheck">✅</div>
+    <h1 style="font-size:22px">ইনস্টল সম্পন্ন!</h1>
+    <p class="muted" style="margin-top:8px" id="doneMsg">ReelStudio চালু হচ্ছে…</p>
+    <button class="btn btn-big" onclick="launchApp()">▶ ReelStudio চালু করুন</button>
+    <button class="btn btn-ghost btn-big" onclick="quitSetup()">সেটআপ বন্ধ করুন</button>
+  </div>
+</div>
+
+<script>
+let S=null, pollTimer=null, launched=false;
+const $=id=>document.getElementById(id);
+async function api(path,opts){const r=await fetch(path,opts);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'সমস্যা হয়েছে');return d}
+function setStep(n){[1,2,3,4].forEach(i=>{$('step'+i).classList.toggle('hidden',i!==n);$('d'+i).classList.toggle('on',i<=n)})}
+async function loadState(){
+  S=await api('/api/state');
+  $('ver').textContent=S.version;
+  $('dirInput').value=S.defaultDir;
+  if(S.existing&&S.existing.found){
+    const n=$('updateNote');n.classList.remove('hidden');
+    n.innerHTML='🔄 আগের সংস্করণ পাওয়া গেছে ('+S.existing.version+')। আনইনস্টল করার দরকার নেই — সরাসরি আপডেট হবে, আপনার অ্যাকাউন্ট ও ভিডিও ঠিক থাকবে।';
+  }
+  const bw=$('browsers');
+  if(!S.browsers||!S.browsers.length){$('extNone').classList.remove('hidden');$('extBtn').disabled=true}
+  else{
+    bw.innerHTML=S.browsers.map((b,i)=>'<div class="browser"><span class="ic">'+b.icon+'</span><div><div class="nm">'+b.name+'</div><div class="st" id="bst'+i+'">এক্সটেনশন যোগ করা যাবে</div></div><label class="switch"><input type="checkbox" id="btog'+i+'" checked><span class="tr"></span></label></div>').join('');
+  }
+}
+async function pickFolder(){
+  try{const d=await api('/api/pick-folder',{method:'POST'});if(d.ok&&d.path)$('dirInput').value=d.path}
+  catch(e){showErr(1,e.message)}
+}
+function showErr(step,msg){const e=$('err'+step);e.textContent=msg;e.classList.remove('hidden')}
+async function startInstall(){
+  $('err1').classList.add('hidden');
+  const dir=$('dirInput').value.trim();
+  try{
+    await api('/api/install',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir})});
+    setStep(2);poll();
+  }catch(e){showErr(1,e.message)}
+}
+function poll(){
+  clearInterval(pollTimer);
+  pollTimer=setInterval(async()=>{
+    try{
+      const p=await api('/api/progress');
+      $('bar').style.width=p.percent+'%';$('pct').textContent=p.percent+'%';
+      $('curFile').textContent=p.current||'';
+      $('phaseLabel').textContent=p.phaseLabel||'ইনস্টল হচ্ছে…';
+      $('log').innerHTML=(p.log||[]).map(l=>'<div>'+l+'</div>').join('');
+      $('log').scrollTop=1e9;
+      if(p.phase==='error'){clearInterval(pollTimer);showErr(2,p.error||'ইনস্টলে সমস্যা হয়েছে');$('retryBtn').classList.remove('hidden')}
+      if(p.phase==='installed'){clearInterval(pollTimer);setStep(3)}
+    }catch(e){}
+  },300);
+}
+async function doExtension(){
+  $('extBtn').disabled=true;
+  const chosen=[];
+  (S.browsers||[]).forEach((b,i)=>{if($('btog'+i)&&$('btog'+i).checked)chosen.push(b.name)});
+  try{
+    const d=await api('/api/extension',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({browsers:chosen})});
+    (d.results||[]).forEach(r=>{
+      const i=(S.browsers||[]).findIndex(b=>b.name===r.name);
+      if(i>=0)$('bst'+i).textContent=r.ok?'✓ যোগ করা হয়েছে — ব্রাউজার খুললে "Add extension" চাপুন':'✗ যোগ করা যায়নি';
+    });
+    $('extMsg').innerHTML=d.message||'এক্সটেনশন যোগ করা হয়েছে।';
+    $('extDone').classList.remove('hidden');
+  }catch(e){$('extMsg').textContent=e.message;$('extDone').classList.remove('hidden')}
+}
+async function openBrowser(){try{await api('/api/open-browser',{method:'POST'})}catch(e){}}
+function finish(withExt){
+  setStep(4);
+  $('doneMsg').textContent='ReelStudio চালু হচ্ছে… ডেস্কটপের আইকন থেকেও পরে চালাতে পারবেন।';
+  setTimeout(launchApp,1200);
+}
+async function launchApp(){
+  if(launched)return;launched=true;
+  try{await api('/api/launch',{method:'POST'});$('doneMsg').textContent='ReelStudio চালু হয়েছে! এই উইন্ডোটি এখন বন্ধ করতে পারেন।'}catch(e){$('doneMsg').textContent=e.message}
+}
+async function quitSetup(){try{await api('/api/quit',{method:'POST'})}catch(e){} }
+loadState();
+</script>
+</body>
+</html>

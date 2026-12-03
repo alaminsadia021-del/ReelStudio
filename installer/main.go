@@ -1,84 +1,363 @@
-// ReelStudio-Setup: installs or updates ReelStudio, creates Desktop +
-// Start Menu shortcuts, registers an uninstaller, optionally auto-adds
-// the browser extension (Chrome/Edge/Brave via the documented Windows
-// registry external-extension mechanism), then launches ReelStudio.
-//
-// The user chooses the install folder (any drive): Enter accepts the
-// default (%LOCALAPPDATA%\ReelStudio, or the existing install folder on
-// update), or they type a path like D:\ReelStudio. Silent installs can
-// pass /DIR=<path> (and /NOEXT to skip the extension step).
-//
-// If ReelStudio is already installed in the chosen folder it offers an
-// in-place update: the running app is asked to close politely, and a
-// still-locked exe is renamed aside so the update never fails with
-// "file in use".
+// ReelStudio-Setup: a graphical installer (WebView2 window, no console).
+// Steps: choose install folder (any drive) -> install with progress ->
+// auto-add the browser extension (Chrome/Edge/Brave registry external
+// install) -> launch ReelStudio. Silent installs: /SILENT [/DIR=<path>]
+// [/NOEXT] run the same flow without a window and log to %TEMP%.
 package main
 
 import (
 	"archive/zip"
-	"bufio"
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
 //go:embed payload.zip
 var payload []byte
 
+//go:embed web/index.html
+var indexHTML []byte
+
+//go:embed web/HindSiliguri.ttf
+var fontTTF []byte
+
 // Injected at build time: -X main.setupVersion=1.0.0 -X main.extID=<id> -X main.extVersion=1.0.0
 var setupVersion = "1.0.0"
 var extID = ""
 var extVersion = "1.0.0"
 
-var stdin = bufio.NewReader(os.Stdin)
+// ---------- installer state ----------
 
-func ask(prompt string) string {
-	fmt.Print(prompt)
-	ans, _ := stdin.ReadString('\n')
-	return strings.TrimSpace(ans)
+type setupState struct {
+	mu         sync.Mutex
+	phase      string // idle, installing, installed, error
+	phaseLabel string
+	percent    int
+	current    string
+	log        []string
+	err        string
+	dir        string
+	isUpdate   bool
+	launched   bool
+}
+
+var st = &setupState{phase: "idle"}
+
+func (s *setupState) addLog(line string) {
+	s.mu.Lock()
+	s.log = append(s.log, line)
+	s.mu.Unlock()
+}
+
+func (s *setupState) setProgress(pct int, current string) {
+	s.mu.Lock()
+	s.percent = pct
+	s.current = current
+	s.mu.Unlock()
+}
+
+func (s *setupState) snapshot() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	logCopy := append([]string{}, s.log...)
+	return map[string]any{
+		"phase": s.phase, "phaseLabel": s.phaseLabel, "percent": s.percent,
+		"current": s.current, "log": logCopy, "error": s.err,
+		"dir": s.dir, "isUpdate": s.isUpdate,
+	}
 }
 
 func main() {
-	fmt.Println("==========================================")
-	fmt.Println(" ReelStudio — AI রিলস মেকার সেটআপ")
-	fmt.Println("==========================================")
+	if hasArg("SILENT") {
+		runSilent()
+		return
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return
+	}
+	url := "http://" + ln.Addr().String() + "/"
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(indexHTML)
+	})
+	mux.HandleFunc("GET /font.ttf", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "font/ttf")
+		_, _ = w.Write(fontTTF)
+	})
+	mux.HandleFunc("GET /api/state", handleState)
+	mux.HandleFunc("POST /api/pick-folder", handlePickFolder)
+	mux.HandleFunc("POST /api/install", handleInstall)
+	mux.HandleFunc("GET /api/progress", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, st.snapshot())
+	})
+	mux.HandleFunc("POST /api/extension", handleExtension)
+	mux.HandleFunc("POST /api/open-browser", handleOpenBrowser)
+	mux.HandleFunc("POST /api/launch", handleLaunch)
+	mux.HandleFunc("POST /api/quit", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true})
+		go func() { time.Sleep(300 * time.Millisecond); os.Exit(0) }()
+	})
+	go func() { _ = http.Serve(ln, mux) }()
+	showWindow(url) // blocks until the window closes (or serves in fallback)
+}
 
-	dir := chooseInstallDir()
-	exePath := filepath.Join(dir, "ReelStudio.exe")
-	_, statErr := os.Stat(exePath)
-	isUpdate := statErr == nil
-	if isUpdate {
-		cur := strings.TrimSpace(readFileString(filepath.Join(dir, "version.txt")))
+// ---------- HTTP handlers ----------
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]any{"error": msg})
+}
+
+func handleState(w http.ResponseWriter, r *http.Request) {
+	def := defaultInstallDir()
+	existing := map[string]any{"found": false}
+	if _, err := os.Stat(filepath.Join(def, "ReelStudio.exe")); err == nil {
+		cur := strings.TrimSpace(readFileString(filepath.Join(def, "version.txt")))
 		if cur == "" {
 			cur = "আগের সংস্করণ"
 		}
-		fmt.Println()
-		fmt.Printf("আগের সংস্করণ পাওয়া গেছে (%s)। আনইনস্টল করার দরকার নেই —\n", cur)
-		fmt.Printf("সরাসরি আপডেট করা হবে v%s-এ। আপনার অ্যাকাউন্ট ও ভিডিও ঠিক থাকবে।\n", setupVersion)
-		ans := strings.ToLower(ask("আপডেট শুরু করব? [Enter = হ্যাঁ / n = না]: "))
-		if ans == "n" || ans == "no" {
-			fmt.Println("আপডেট বাতিল করা হয়েছে।")
-			ask("বন্ধ করতে Enter চাপুন... ")
-			return
+		existing = map[string]any{"found": true, "dir": def, "version": cur}
+	}
+	type binfo struct {
+		Name string `json:"name"`
+		Icon string `json:"icon"`
+	}
+	browsers := []binfo{}
+	for _, b := range detectBrowsers() {
+		browsers = append(browsers, binfo{Name: b.name, Icon: b.icon})
+	}
+	writeJSON(w, 200, map[string]any{
+		"version": setupVersion, "defaultDir": def, "existing": existing,
+		"browsers": browsers, "extAvailable": extID != "",
+	})
+}
+
+func handlePickFolder(w http.ResponseWriter, r *http.Request) {
+	if runtime.GOOS != "windows" {
+		writeErr(w, 501, "এই সিস্টেমে ফোল্ডার পিকার নেই — পথটি লিখে দিন")
+		return
+	}
+	ps := "Add-Type -AssemblyName System.Windows.Forms; " +
+		"$d = New-Object System.Windows.Forms.FolderBrowserDialog; " +
+		"$d.Description = 'ReelStudio কোথায় ইনস্টল করবেন?'; " +
+		"if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $d.SelectedPath }"
+	cmd := exec.Command("powershell", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", ps)
+	hideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		writeErr(w, 500, "ফোল্ডার পিকার খোলা যায়নি — পথটি লিখে দিন")
+		return
+	}
+	path := strings.TrimSpace(string(out))
+	if path == "" {
+		writeJSON(w, 200, map[string]any{"ok": false, "cancelled": true})
+		return
+	}
+	// If the user picked a parent folder, install into a ReelStudio subfolder
+	// unless the picked folder already is (or ends with) ReelStudio.
+	if !strings.EqualFold(filepath.Base(path), "ReelStudio") {
+		if _, err := os.Stat(filepath.Join(path, "ReelStudio.exe")); err != nil {
+			path = filepath.Join(path, "ReelStudio")
 		}
-		fmt.Println("আপডেট হচ্ছে...")
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "path": path})
+}
+
+func handleInstall(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Dir string `json:"dir"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	def := defaultInstallDir()
+	dir := normalizeDir(req.Dir, def)
+	if !writableDir(dir) {
+		writeErr(w, 400, "ওই ফোল্ডারে লেখা যাচ্ছে না: "+dir+" — অন্য ফোল্ডার বেছে নিন")
+		return
+	}
+	st.mu.Lock()
+	if st.phase == "installing" {
+		st.mu.Unlock()
+		writeErr(w, 409, "ইনস্টল চলছে…")
+		return
+	}
+	st.phase = "installing"
+	st.phaseLabel = "ইনস্টল হচ্ছে…"
+	st.percent = 0
+	st.log = nil
+	st.err = ""
+	st.dir = dir
+	st.mu.Unlock()
+	go runInstall(dir)
+	writeJSON(w, 200, map[string]any{"ok": true, "dir": dir})
+}
+
+func handleExtension(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Browsers []string `json:"browsers"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	st.mu.Lock()
+	dir := st.dir
+	st.mu.Unlock()
+	results, msg := registerExtension(dir, req.Browsers)
+	writeJSON(w, 200, map[string]any{"ok": true, "results": results, "message": msg})
+}
+
+func handleOpenBrowser(w http.ResponseWriter, r *http.Request) {
+	browsers := detectBrowsers()
+	if len(browsers) > 0 {
+		_ = exec.Command(browsers[0].exe).Start()
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func handleLaunch(w http.ResponseWriter, r *http.Request) {
+	st.mu.Lock()
+	dir := st.dir
+	already := st.launched
+	st.launched = true
+	st.mu.Unlock()
+	if dir == "" {
+		writeErr(w, 400, "আগে ইনস্টল শেষ করুন")
+		return
+	}
+	if !already {
+		launch(dir)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// ---------- install flow ----------
+
+func runInstall(dir string) {
+	fail := func(err error) {
+		st.mu.Lock()
+		st.phase = "error"
+		st.err = err.Error()
+		st.mu.Unlock()
+		st.addLog("✗ " + err.Error())
+	}
+	_, statErr := os.Stat(filepath.Join(dir, "ReelStudio.exe"))
+	isUpdate := statErr == nil
+	st.mu.Lock()
+	st.isUpdate = isUpdate
+	st.mu.Unlock()
+	if isUpdate {
+		st.addLog("আগের সংস্করণ আপডেট করা হচ্ছে…")
 		closeRunning()
 	}
-
+	st.addLog("ইনস্টল ফোল্ডার: " + dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		fail(err)
+		return
 	}
 	cleanupOld(dir)
-	if err := extract(dir); err != nil {
+	if err := extract(dir, func(pct int, name string) {
+		st.setProgress(pct, name)
+	}); err != nil {
 		fail(err)
+		return
+	}
+	_ = os.WriteFile(filepath.Join(dir, "version.txt"), []byte(setupVersion), 0o644)
+	writeUninstaller(dir)
+	if runtime.GOOS == "windows" {
+		st.addLog("শর্টকাট তৈরি হচ্ছে…")
+		createShortcuts(dir)
+		registerUninstall(dir)
+		regAdd(`HKCU\Software\ReelStudio`, "InstallDir", dir)
+	}
+	st.setProgress(100, "")
+	st.addLog("✓ ইনস্টল সম্পন্ন")
+	st.mu.Lock()
+	st.phase = "installed"
+	st.phaseLabel = "ইনস্টল সম্পন্ন"
+	st.mu.Unlock()
+}
+
+// registerExtension writes the registry external-extension entries for the
+// chosen browsers and returns per-browser results plus a user message.
+func registerExtension(dir string, chosen []string) ([]map[string]any, string) {
+	results := []map[string]any{}
+	if extID == "" {
+		return results, "এক্সটেনশন অটো যোগ করা যাচ্ছে না — ইনস্টল ফোল্ডারের extension ফোল্ডারটি chrome://extensions থেকে Load unpacked করুন।"
+	}
+	crx := filepath.Join(dir, "extension", "ReelStudio-Extension.crx")
+	if _, err := os.Stat(crx); err != nil {
+		return results, "এক্সটেনশন ফাইল পাওয়া যায়নি — ইনস্টল ফোল্ডারের extension ফোল্ডারটি chrome://extensions থেকে Load unpacked করুন।"
+	}
+	want := map[string]bool{}
+	for _, n := range chosen {
+		want[n] = true
+	}
+	browsers := detectBrowsers()
+	// Remove a stale registration from an older build (different ID).
+	if old := regQuery(`HKCU\Software\ReelStudio`, "ExtensionID"); old != "" && old != extID {
+		for _, b := range browsers {
+			_ = exec.Command("reg", "delete", b.regKey+`\`+old, "/f").Run()
+		}
+	}
+	okCount := 0
+	for _, b := range browsers {
+		if len(chosen) > 0 && !want[b.name] {
+			results = append(results, map[string]any{"name": b.name, "ok": false, "skipped": true})
+			continue
+		}
+		key := b.regKey + `\` + extID
+		ok := regAdd(key, "path", crx) && regAdd(key, "version", extVersion)
+		results = append(results, map[string]any{"name": b.name, "ok": ok})
+		if ok {
+			okCount++
+		}
+	}
+	if okCount > 0 {
+		regAdd(`HKCU\Software\ReelStudio`, "ExtensionID", extID)
+		return results, "এক্সটেনশন যোগ করা হয়েছে। ব্রাউজার খুললেই \"Add extension\" প্রম্পট আসবে — ওই বোতামে ক্লিক করলেই চালু হয়ে যাবে।"
+	}
+	return results, "এক্সটেনশন যোগ করা যায়নি — ইনস্টল ফোল্ডারের extension ফোল্ডারটি chrome://extensions থেকে Load unpacked করুন।"
+}
+
+// ---------- silent mode ----------
+
+func runSilent() {
+	logPath := filepath.Join(os.TempDir(), "ReelStudio-Setup.log")
+	lf, _ := os.Create(logPath)
+	logf := func(format string, args ...any) {
+		if lf != nil {
+			fmt.Fprintf(lf, format+"\n", args...)
+		}
+	}
+	dir := normalizeDir(argValue("DIR"), defaultInstallDir())
+	logf("ReelStudio Setup v%s silent install to %s", setupVersion, dir)
+	if !writableDir(dir) {
+		logf("ERROR: folder not writable: %s", dir)
+		os.Exit(1)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ReelStudio.exe")); err == nil {
+		closeRunning()
+	}
+	_ = os.MkdirAll(dir, 0o755)
+	cleanupOld(dir)
+	if err := extract(dir, nil); err != nil {
+		logf("ERROR: %v", err)
+		os.Exit(1)
 	}
 	_ = os.WriteFile(filepath.Join(dir, "version.txt"), []byte(setupVersion), 0o644)
 	writeUninstaller(dir)
@@ -86,32 +365,19 @@ func main() {
 		createShortcuts(dir)
 		registerUninstall(dir)
 		regAdd(`HKCU\Software\ReelStudio`, "InstallDir", dir)
+		if !hasArg("NOEXT") {
+			_, msg := registerExtension(dir, nil)
+			logf("extension: %s", msg)
+		}
 	}
-	fmt.Println()
-	if isUpdate {
-		fmt.Printf("✓ আপডেট সম্পন্ন! এখন v%s চলবে।\n", setupVersion)
-	} else {
-		fmt.Println("✓ ইনস্টল সম্পন্ন! / Install complete!")
-	}
-	fmt.Println("ইনস্টল ফোল্ডার:", dir)
-
-	if runtime.GOOS == "windows" {
-		setupExtension(dir)
-	}
-
-	fmt.Println()
-	fmt.Println("ReelStudio ডেস্কটপ অ্যাপ চালু হচ্ছে...")
-	fmt.Println("পরের বার ডেস্কটপের ReelStudio আইকন থেকে চালান।")
+	logf("install complete")
 	launch(dir)
-	fmt.Println()
-	ask("বন্ধ করতে Enter চাপুন... ")
+	if lf != nil {
+		lf.Close()
+	}
 }
 
-func fail(err error) {
-	fmt.Println("✗ সমস্যা হয়েছে / Error:", err)
-	ask("বন্ধ করতে Enter চাপুন... ")
-	os.Exit(1)
-}
+// ---------- shared helpers ----------
 
 func readFileString(path string) string {
 	b, err := os.ReadFile(path)
@@ -120,8 +386,6 @@ func readFileString(path string) string {
 	}
 	return string(b)
 }
-
-// ---------- install folder choice ----------
 
 func argValue(name string) string {
 	prefix := "/" + name + "="
@@ -142,20 +406,18 @@ func hasArg(name string) bool {
 	return false
 }
 
-// normalizeDir cleans a user-typed install path. A bare drive ("D:" or
-// "D:\") becomes "<drive>:\ReelStudio"; a relative name is placed under
-// the default base. Pure function (unit-tested).
 func isDriveLetter(c byte) bool {
 	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
 }
 
+// normalizeDir cleans a user-typed install path. A bare drive ("D:" or
+// "D:\") becomes "<drive>:\ReelStudio"; a relative name is placed under
+// the default base. Pure function (unit-tested).
 func normalizeDir(input, def string) string {
 	input = strings.Trim(strings.TrimSpace(input), "\"")
 	if input == "" {
 		return def
 	}
-	// Windows drive paths (the installer ships for Windows):
-	// "D:" / "D:\" -> "D:\ReelStudio"; "D:\Apps\RS" stays as typed.
 	if len(input) >= 2 && input[1] == ':' && isDriveLetter(input[0]) {
 		rest := strings.Trim(input[2:], "\\/")
 		if rest == "" {
@@ -171,7 +433,6 @@ func normalizeDir(input, def string) string {
 }
 
 func defaultInstallDir() string {
-	// Existing install (registry) wins, then the legacy default folder.
 	if runtime.GOOS == "windows" {
 		if d := regQuery(`HKCU\Software\ReelStudio`, "InstallDir"); d != "" {
 			if _, err := os.Stat(filepath.Join(d, "ReelStudio.exe")); err == nil {
@@ -201,47 +462,25 @@ func writableDir(dir string) bool {
 	return true
 }
 
-func chooseInstallDir() string {
-	def := defaultInstallDir()
-	if d := argValue("DIR"); d != "" {
-		dir := normalizeDir(d, def)
-		fmt.Println("ইনস্টল ফোল্ডার / Installing to:", dir)
-		return dir
-	}
-	for {
-		fmt.Println()
-		fmt.Println("কোথায় ইনস্টল করবেন?")
-		fmt.Println("  ডিফল্ট ফোল্ডার:", def)
-		ans := ask("Enter = ডিফল্ট ফোল্ডার / অন্য ড্রাইভে করতে চাইলে পথ লিখুন (যেমন D:\\ReelStudio): ")
-		dir := normalizeDir(ans, def)
-		if writableDir(dir) {
-			fmt.Println("ইনস্টল ফোল্ডার / Installing to:", dir)
-			return dir
-		}
-		fmt.Println("✗ ওই ফোল্ডারে লেখা যাচ্ছে না:", dir)
-		fmt.Println("  অন্য পথ দিন, অথবা Enter চেপে ডিফল্ট ফোল্ডার ব্যবহার করুন।")
-	}
-}
-
-// ---------- browser extension auto-install ----------
-
 type browserInfo struct {
-	name    string
-	regKey  string // HKCU\Software\<...>\Extensions
-	exe     string
-	extPage string
+	name   string
+	icon   string
+	regKey string
+	exe    string
 }
 
 func detectBrowsers() []browserInfo {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
 	pf := os.Getenv("ProgramFiles")
 	pf86 := os.Getenv("ProgramFiles(x86)")
 	la := os.Getenv("LOCALAPPDATA")
 	cands := []browserInfo{
-		{"Google Chrome", `HKCU\Software\Google\Chrome\Extensions`, filepath.Join(pf, "Google", "Chrome", "Application", "chrome.exe"), "chrome://extensions"},
-		{"Microsoft Edge", `HKCU\Software\Microsoft\Edge\Extensions`, filepath.Join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"), "edge://extensions"},
-		{"Brave", `HKCU\Software\BraveSoftware\Brave-Browser\Extensions`, filepath.Join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"), "brave://extensions"},
+		{"Google Chrome", "🌐", `HKCU\Software\Google\Chrome\Extensions`, filepath.Join(pf, "Google", "Chrome", "Application", "chrome.exe")},
+		{"Microsoft Edge", "🌊", `HKCU\Software\Microsoft\Edge\Extensions`, filepath.Join(pf86, "Microsoft", "Edge", "Application", "msedge.exe")},
+		{"Brave", "🦁", `HKCU\Software\BraveSoftware\Brave-Browser\Extensions`, filepath.Join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")},
 	}
-	// Per-user Chrome/Brave installs live under LOCALAPPDATA.
 	cands[0].exe = firstExisting(cands[0].exe, filepath.Join(la, "Google", "Chrome", "Application", "chrome.exe"))
 	cands[2].exe = firstExisting(cands[2].exe, filepath.Join(la, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"))
 	var out []browserInfo
@@ -261,76 +500,6 @@ func firstExisting(paths ...string) string {
 	}
 	return paths[0]
 }
-
-func setupExtension(dir string) {
-	crx := filepath.Join(dir, "extension", "ReelStudio-Extension.crx")
-	fmt.Println()
-	fmt.Println("🧩 ব্রাউজার এক্সটেনশন")
-	if hasArg("NOEXT") {
-		fmt.Println("   (/NOEXT — এক্সটেনশন ধাপ বাদ দেওয়া হয়েছে)")
-		return
-	}
-	if extID == "" {
-		printManualExtensionSteps(dir)
-		return
-	}
-	if _, err := os.Stat(crx); err != nil {
-		printManualExtensionSteps(dir)
-		return
-	}
-	browsers := detectBrowsers()
-	if len(browsers) == 0 {
-		fmt.Println("   Chrome/Edge/Brave পাওয়া যায়নি — ম্যানুয়াল নিয়ম নিচে দেওয়া হলো।")
-		printManualExtensionSteps(dir)
-		return
-	}
-	names := []string{}
-	for _, b := range browsers {
-		names = append(names, b.name)
-	}
-	fmt.Println("   পাওয়া গেছে:", strings.Join(names, ", "))
-	ans := strings.ToLower(ask("   এই ব্রাউজারগুলোতে ReelStudio এক্সটেনশন অটো যোগ করব? [Enter = হ্যাঁ / n = না]: "))
-	if ans == "n" || ans == "no" {
-		printManualExtensionSteps(dir)
-		return
-	}
-	// Remove a stale registration from an older build (different ID).
-	if old := regQuery(`HKCU\Software\ReelStudio`, "ExtensionID"); old != "" && old != extID {
-		for _, b := range browsers {
-			_ = exec.Command("reg", "delete", b.regKey+`\`+old, "/f").Run()
-		}
-	}
-	okCount := 0
-	for _, b := range browsers {
-		key := b.regKey + `\` + extID
-		if regAdd(key, "path", crx) && regAdd(key, "version", extVersion) {
-			fmt.Println("   ✓", b.name, "— এক্সটেনশন যোগ করা হয়েছে")
-			okCount++
-		} else {
-			fmt.Println("   ✗", b.name, "— যোগ করা যায়নি")
-		}
-	}
-	if okCount > 0 {
-		regAdd(`HKCU\Software\ReelStudio`, "ExtensionID", extID)
-		fmt.Println("   ব্রাউজার রিস্টার্ট করলেই এক্সটেনশন যোগ করার প্রম্পট আসবে —")
-		fmt.Println("   \"Add extension\" / \"এক্সটেনশন যোগ করুন\" বোতামে ক্লিক করুন।")
-		ans2 := strings.ToLower(ask("   এখন ব্রাউজার খুলব যাতে প্রম্পটটা আসে? [Enter = হ্যাঁ / n = না]: "))
-		if ans2 != "n" && ans2 != "no" {
-			_ = exec.Command(browsers[0].exe).Start()
-		}
-	}
-}
-
-func printManualExtensionSteps(dir string) {
-	extDir := filepath.Join(dir, "extension")
-	fmt.Println("   ম্যানুয়ালি যোগ করতে:")
-	fmt.Println("   ১) ব্রাউজারে chrome://extensions (Edge হলে edge://extensions) খুলুন")
-	fmt.Println("   ২) Developer mode চালু করুন")
-	fmt.Println("   ৩) \"Load unpacked\" চেপে এই ফোল্ডারটা বেছে নিন:")
-	fmt.Println("      " + extDir)
-}
-
-// ---------- registry helpers (reg.exe, no extra deps) ----------
 
 func regAdd(key, name, val string) bool {
 	return exec.Command("reg", "add", key, "/v", name, "/t", "REG_SZ", "/d", val, "/f").Run() == nil
@@ -353,11 +522,7 @@ func regQuery(key, name string) string {
 	return ""
 }
 
-// ---------- install mechanics (unchanged behavior) ----------
-
-// closeRunning politely asks a running ReelStudio to quit via its local API,
-// so its files are free to replace. If it does not answer, extract() falls
-// back to renaming the locked exe aside.
+// closeRunning politely asks a running ReelStudio to quit via its local API.
 func closeRunning() {
 	client := &http.Client{Timeout: 700 * time.Millisecond}
 	closed := false
@@ -369,7 +534,7 @@ func closeRunning() {
 		body, _ := io.ReadAll(hresp.Body)
 		hresp.Body.Close()
 		if !strings.Contains(string(body), "ReelStudio") {
-			continue // some other app (e.g. FastGrab) — leave it alone
+			continue
 		}
 		resp, err := client.Post(fmt.Sprintf("http://127.0.0.1:%d/api/quit", port), "application/json", strings.NewReader("{}"))
 		if err == nil {
@@ -380,12 +545,11 @@ func closeRunning() {
 		}
 	}
 	if closed {
-		fmt.Println("  • চালু থাকা ReelStudio বন্ধ করা হয়েছে")
+		st.addLog("চালু থাকা ReelStudio বন্ধ করা হয়েছে")
 		time.Sleep(1500 * time.Millisecond)
 	}
 }
 
-// cleanupOld removes leftovers from earlier updates (renamed locked exes).
 func cleanupOld(dir string) {
 	matches, _ := filepath.Glob(filepath.Join(dir, "*.old"))
 	for _, m := range matches {
@@ -393,17 +557,22 @@ func cleanupOld(dir string) {
 	}
 }
 
-func extract(dir string) error {
+// extract unpacks the payload, reporting size-weighted progress.
+func extract(dir string, onProgress func(pct int, name string)) error {
 	r, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
 	if err != nil {
 		return err
 	}
+	var total uint64
+	for _, f := range r.File {
+		total += f.UncompressedSize64
+	}
+	var done uint64
 	for _, f := range r.File {
 		target := filepath.Join(dir, f.Name)
 		if !strings.HasPrefix(target, filepath.Clean(dir)+string(os.PathSeparator)) {
 			continue
 		}
-		fmt.Printf("  • %s\n", f.Name)
 		if f.FileInfo().IsDir() {
 			_ = os.MkdirAll(target, 0o755)
 			continue
@@ -418,14 +587,15 @@ func extract(dir string) error {
 		if err != nil {
 			return err
 		}
+		done += f.UncompressedSize64
+		if onProgress != nil && total > 0 {
+			onProgress(int(done*100/total), f.Name)
+		}
 	}
 	return nil
 }
 
-// writeFileSmart writes rc to target. If the file is locked by a running
-// process (Windows refuses to overwrite a running exe), the old file is
-// renamed to "<name>.old" — allowed even while it runs — and the write is
-// retried, so updates succeed without manual uninstall/close steps.
+// writeFileSmart writes rc to target, renaming a locked old file aside.
 func writeFileSmart(target string, rc io.Reader) error {
 	data, err := io.ReadAll(rc)
 	if err != nil {
@@ -437,7 +607,7 @@ func writeFileSmart(target string, rc io.Reader) error {
 	old := target + ".old"
 	_ = os.Remove(old)
 	if err := os.Rename(target, old); err != nil {
-		return fmt.Errorf("%s লেখা যায়নি — ReelStudio চালু থাকলে বন্ধ করে আবার চেষ্টা করুন (%v)", filepath.Base(target), err)
+		return fmt.Errorf("%s লেখা যায়নি — ReelStudio চালু থাকলে বন্ধ করে আবার চেষ্টা করুন", filepath.Base(target))
 	}
 	return os.WriteFile(target, data, 0o755)
 }
@@ -474,11 +644,9 @@ func createShortcuts(dir string) {
 		ps := fmt.Sprintf("$ws=New-Object -ComObject WScript.Shell; $s=$ws.CreateShortcut('%s'); $s.TargetPath='%s'; $s.WorkingDirectory='%s'; $s.Description='ReelStudio - AI Reels Maker'; $s.Save()",
 			strings.ReplaceAll(lnk, "'", "''"), strings.ReplaceAll(target, "'", "''"), strings.ReplaceAll(dir, "'", "''"))
 		cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps)
-		if err := cmd.Run(); err != nil {
-			fmt.Println("  (শর্টকাট তৈরি হয়নি / shortcut skipped:", loc, ")")
-		}
+		hideWindow(cmd)
+		_ = cmd.Run()
 	}
-	fmt.Println("  • ডেস্কটপ ও Start Menu শর্টকাট তৈরি হয়েছে")
 }
 
 func registerUninstall(dir string) {

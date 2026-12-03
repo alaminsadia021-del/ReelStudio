@@ -79,7 +79,7 @@ printf "%s" "$VERSION_NUM" > dist/payload/version.txt
 cp -r extension dist/payload/extension
 cp dist/ReelStudio-Extension.crx dist/payload/extension/
 (cd dist/payload && zip -qr ../../installer/payload.zip .)
-(cd installer && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -w -X main.setupVersion=$VERSION_NUM -X main.extID=$EXT_ID -X main.extVersion=$EXT_VERSION" -o ../dist/ReelStudio-Setup.exe .)
+(cd installer && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -w -H windowsgui -X main.setupVersion=$VERSION_NUM -X main.extID=$EXT_ID -X main.extVersion=$EXT_VERSION" -o ../dist/ReelStudio-Setup.exe .)
 
 # --- Extension zip (unpacked folder + crx) ---
 rm -rf dist/extzip && mkdir -p dist/extzip

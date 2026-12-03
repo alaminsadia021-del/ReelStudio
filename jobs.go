@@ -511,8 +511,9 @@ func handleOpenJobFolder(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "পাওয়া যায়নি")
 		return
 	}
+	outDir := jobOutDir(j)
 	storeMu.Unlock()
-	openFolderPath(filepath.Join(outputRoot, strconv.Itoa(id)))
+	openFolderPath(outDir)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -797,8 +798,26 @@ func processJob(job Job) {
 	}
 
 	// 4) render
-	outDir := filepath.Join(outputRoot, strconv.Itoa(job.ID))
-	_ = os.MkdirAll(outDir, 0o755)
+	storeMu.Lock()
+	jobUser := findUser(job.UserID)
+	outRoot := outputRoot
+	if jobUser != nil {
+		outRoot = outputRootFor(jobUser)
+	}
+	storeMu.Unlock()
+	outDir := filepath.Join(outRoot, strconv.Itoa(job.ID))
+	if err := ensureWritableDir(outDir); err != nil {
+		// Custom folder became unavailable (drive removed etc.) — fall
+		// back to the default folder so the job still completes.
+		outDir = filepath.Join(outputRoot, strconv.Itoa(job.ID))
+		_ = os.MkdirAll(outDir, 0o755)
+	}
+	storeMu.Lock()
+	if jj := findJob(job.ID); jj != nil {
+		jj.OutputDir = outDir
+		saveStoreLocked()
+	}
+	storeMu.Unlock()
 	var outputs []Output
 	if job.Mode == "story" {
 		setJobProgress(job.ID, "rendering", fmt.Sprintf("স্টোরি সামারি বানানো হচ্ছে (%dটি মূল অংশ)…", len(segments)), 65)

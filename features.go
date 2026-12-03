@@ -506,7 +506,7 @@ func handleMakeThumbnail(w http.ResponseWriter, r *http.Request) {
 		src = out.File
 		at = 1
 	}
-	thumbPath := filepath.Join(outputRoot, strconv.Itoa(id), fmt.Sprintf("thumb-%d.jpg", idx))
+	thumbPath := filepath.Join(jobOutDir(&jobCopy), fmt.Sprintf("thumb-%d.jpg", idx))
 	_ = os.MkdirAll(filepath.Dir(thumbPath), 0o755)
 	framePath := filepath.Join(jobsDir, strconv.Itoa(id), "thumbframe.png")
 	cmd := exec.Command(ffmpegPath, "-y", "-ss", strconv.FormatFloat(at, 'f', 2, 64), "-i", src,
@@ -579,8 +579,9 @@ func handleGetThumbnail(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "পাওয়া যায়নি")
 		return
 	}
+	outDir := jobOutDir(j)
 	storeMu.Unlock()
-	p := filepath.Join(outputRoot, strconv.Itoa(id), fmt.Sprintf("thumb-%d.jpg", idx))
+	p := filepath.Join(outDir, fmt.Sprintf("thumb-%d.jpg", idx))
 	if r.URL.Query().Get("dl") == "1" {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"ReelStudio-thumb-%d.jpg\"", idx+1))
 	}
