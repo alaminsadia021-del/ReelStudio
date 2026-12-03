@@ -38,7 +38,7 @@ var webFS embed.FS
 //go:embed icon.ico
 var iconICO []byte
 
-var version = "1.2.0"
+var version = "1.0.0"
 
 var superAdminEmailHashes = map[string]bool{
 	"0000af652c8a026aa87ce282bb80bd5c1a7fa1a33cf30a1423276be5d98e7135": true,

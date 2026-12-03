@@ -7,13 +7,13 @@
     "FileType": "01",
     "FileVersion": {
       "Major": 1,
-      "Minor": 2,
+      "Minor": 0,
       "Patch": 0,
       "Build": 0
     },
     "ProductVersion": {
       "Major": 1,
-      "Minor": 2,
+      "Minor": 0,
       "Patch": 0,
       "Build": 0
     }
@@ -24,12 +24,12 @@
     "Comments": "ReelStudio AI - long video to reels and story summaries",
     "CompanyName": "ReelStudio",
     "FileDescription": "ReelStudio AI - Reels Maker",
-    "FileVersion": "1.2.0",
+    "FileVersion": "1.0.0",
     "InternalName": "ReelStudio",
     "LegalCopyright": "",
     "OriginalFilename": "ReelStudio.exe",
     "ProductName": "ReelStudio AI",
-    "ProductVersion": "1.2.0"
+    "ProductVersion": "1.0.0"
   },
   "VarFileInfo": {
     "Translation": {
