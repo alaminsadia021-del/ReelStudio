@@ -83,7 +83,7 @@ h1{font-size:25px;font-weight:700;line-height:1.2}
   <!-- Step 3: extension -->
   <div id="step3" class="hidden">
     <label class="lbl">🧩 ব্রাউজার এক্সটেনশন</label>
-    <p class="muted">এক্সটেনশন থাকলে যেকোনো ভিডিও পেজে রাইট-ক্লিক করে সরাসরি ReelStudio-তে পাঠাতে পারবেন। নিচের ব্রাউজারগুলোতে অটো যোগ করে দিচ্ছি — ব্রাউজার খুললে শুধু <b>"Add extension"</b> বোতামে একবার ক্লিক করবেন।</p>
+    <p class="muted">এক্সটেনশন থাকলে যেকোনো ভিডিও পেজে রাইট-ক্লিক করে সরাসরি ReelStudio-তে পাঠাতে পারবেন। নিচের ব্রাউজারগুলোতে অটো যোগ করে দিচ্ছি — তারপর ব্রাউজারের এক্সটেনশন পেজে ReelStudio কার্ডের <b>টগল চালু</b> করলেই হবে। "not listed in the Chrome Web Store" সতর্কবার্তা দেখালে ভয় নেই — টগল চালু করলেই চলবে।</p>
     <div id="browsers"></div>
     <div id="extNone" class="note hidden">Chrome / Edge / Brave পাওয়া যায়নি। পরে ম্যানুয়ালি যোগ করতে ইনস্টল ফোল্ডারের <b>extension</b> ফোল্ডারটি chrome://extensions থেকে Load unpacked করুন।</div>
     <div class="row" style="margin-top:16px">
@@ -93,7 +93,7 @@ h1{font-size:25px;font-weight:700;line-height:1.2}
     <div id="extDone" class="hidden">
       <div class="note" id="extMsg"></div>
       <div class="row" style="margin-top:12px">
-        <button class="btn btn-ghost" onclick="openBrowser()">🌐 ব্রাউজার খুলুন (প্রম্পট দেখতে)</button>
+        <button class="btn btn-ghost" onclick="openBrowser()">🌐 এক্সটেনশন পেজ খুলুন (টগল চালু করতে)</button>
         <button class="btn" onclick="finish(true)">পরের ধাপ ➜</button>
       </div>
     </div>

@@ -97,6 +97,8 @@ type User struct {
 	Suspended  bool         `json:"suspended"`
 	CompFree   bool         `json:"compFree"` // admin-granted free access
 	PinHash    string       `json:"pinHash,omitempty"`
+	RecoveryHash string     `json:"recoveryHash,omitempty"`
+	MustChangePass bool     `json:"mustChangePass,omitempty"`
 	WebAuthn   *WebAuthnCred `json:"webauthn,omitempty"`
 	Settings   UserSettings `json:"settings"`
 	CreatedAt  string       `json:"createdAt"`
@@ -243,6 +245,11 @@ func randHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+func sha256Hex(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
 }
 
 func hashPassword(pass string) string {
@@ -457,6 +464,7 @@ func publicUser(u *User) map[string]any {
 		"suspended": u.Suspended, "compFree": u.CompFree,
 		"storyAllowed": storyAllowed(u), "limits": limitsFor(u), "features": featuresFor(u),
 		"hasPin": u.PinHash != "", "hasBiometric": u.WebAuthn != nil,
+		"hasRecoveryCode": u.RecoveryHash != "", "mustChangePass": u.MustChangePass,
 		"settings": u.Settings, "createdAt": u.CreatedAt,
 	}
 }
@@ -633,6 +641,7 @@ func main() {
 	log.Printf("ReelStudio %s starting. data=%s yt-dlp=%s ffmpeg=%s", version, dataDir, ytdlpPath, ffmpegPath)
 
 	loadStore()
+	processEmergencyReset()
 	// resume interrupted jobs (offline-safe queue)
 	storeMu.Lock()
 	for i := range store.Jobs {
@@ -678,10 +687,15 @@ func main() {
 	})
 	mux.HandleFunc("POST /api/register", handleRegister)
 	mux.HandleFunc("POST /api/login", handleLogin)
+	mux.HandleFunc("POST /api/auth/recover", handleRecover)
+	mux.HandleFunc("POST /api/auth/change-password", handleChangePassword)
+	mux.HandleFunc("POST /api/auth/recovery/regenerate", handleRegenerateRecovery)
+	mux.HandleFunc("POST /api/admin/users/{id}/reset-password", handleAdminResetPassword)
 	mux.HandleFunc("POST /api/logout", handleLogout)
 	mux.HandleFunc("GET /api/me", handleMe)
 	mux.HandleFunc("POST /api/settings", handleUserSettings)
 	mux.HandleFunc("POST /api/settings/pick-folder", handlePickFolder)
+	mux.HandleFunc("POST /api/ext/open-page", handleOpenExtPage)
 	mux.HandleFunc("POST /api/settings/open-folder", handleOpenOutputFolder)
 	mux.HandleFunc("POST /api/pin/set", handlePinSet)
 	mux.HandleFunc("POST /api/pin/unlock", handlePinUnlock)
@@ -796,9 +810,10 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 		role = "superadmin"
 		plan = "agency"
 	}
+	recoveryCode := genRecoveryCode()
 	u := User{
 		ID: store.NextUserID, Name: req.Name, Email: req.Email,
-		PassHash: hashPassword(req.Password), Role: role, Plan: plan,
+		PassHash: hashPassword(req.Password), RecoveryHash: hashRecoveryCode(recoveryCode), Role: role, Plan: plan,
 		Settings:  UserSettings{Theme: "dark", Accent: "#8b5cf6", Lang: "bn", NotifySound: true},
 		CreatedAt: time.Now().Format("2006-01-02"),
 	}
@@ -807,7 +822,7 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 	notifyLocked(u.ID, "welcome", "ReelStudio-তে স্বাগতম! প্রথম ভিডিও লিংক দিয়ে ৪টি ফ্রি রিলস বানিয়ে দেখুন।")
 	saveStoreLocked()
 	setSession(w, u.ID)
-	writeJSON(w, 200, map[string]any{"user": publicUser(&u)})
+	writeJSON(w, 200, map[string]any{"user": publicUser(&u), "recoveryCode": recoveryCode})
 }
 
 func handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -844,10 +859,10 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 func handleMe(w http.ResponseWriter, r *http.Request) {
 	u := authUser(r)
 	if u == nil {
-		writeJSON(w, 200, map[string]any{"user": nil, "version": version, "outputRoot": outputRoot, "defaultOutputRoot": outputRoot})
+		writeJSON(w, 200, map[string]any{"user": nil, "version": version, "outputRoot": outputRoot, "defaultOutputRoot": outputRoot, "dataDir": dataDir})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"user": publicUser(u), "version": version, "outputRoot": outputRootFor(u), "defaultOutputRoot": outputRoot})
+	writeJSON(w, 200, map[string]any{"user": publicUser(u), "version": version, "outputRoot": outputRootFor(u), "defaultOutputRoot": outputRoot, "dataDir": dataDir})
 }
 
 func handleUserSettings(w http.ResponseWriter, r *http.Request) {

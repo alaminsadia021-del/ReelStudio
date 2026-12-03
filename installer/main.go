@@ -224,7 +224,15 @@ func handleExtension(w http.ResponseWriter, r *http.Request) {
 func handleOpenBrowser(w http.ResponseWriter, r *http.Request) {
 	browsers := detectBrowsers()
 	if len(browsers) > 0 {
-		_ = exec.Command(browsers[0].exe).Start()
+		b := browsers[0]
+		page := "chrome://extensions"
+		switch b.name {
+		case "Microsoft Edge":
+			page = "edge://extensions"
+		case "Brave":
+			page = "brave://extensions"
+		}
+		_ = exec.Command(b.exe, page).Start()
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -329,7 +337,7 @@ func registerExtension(dir string, chosen []string) ([]map[string]any, string) {
 	}
 	if okCount > 0 {
 		regAdd(`HKCU\Software\ReelStudio`, "ExtensionID", extID)
-		return results, "এক্সটেনশন যোগ করা হয়েছে। ব্রাউজার খুললেই \"Add extension\" প্রম্পট আসবে — ওই বোতামে ক্লিক করলেই চালু হয়ে যাবে।"
+		return results, "এক্সটেনশন যোগ করা হয়েছে। ব্রাউজারের এক্সটেনশন পেজে ReelStudio কার্ডের টগলটি চালু করুন (বা \"Add extension\" প্রম্পটে ক্লিক করুন)। \"not listed in the Chrome Web Store\" সতর্কবার্তা দেখালে ভয় নেই — টগল চালু করলেই চলবে।"
 	}
 	return results, "এক্সটেনশন যোগ করা যায়নি — ইনস্টল ফোল্ডারের extension ফোল্ডারটি chrome://extensions থেকে Load unpacked করুন।"
 }

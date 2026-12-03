@@ -153,6 +153,13 @@ canvas.chart{width:100%;height:170px}
       <div class="fgroup"><label class="lbl">পাসওয়ার্ড</label><input id="authPass" class="inp" type="password" placeholder="কমপক্ষে ৬ অক্ষর"></div>
       <button class="btn" style="width:100%" id="authBtn" onclick="doAuth()">লগইন করুন</button>
       <button class="btn btn-ghost mt" style="width:100%" onclick="biometricLogin()">👆 বায়োমেট্রিক (Windows Hello) দিয়ে লগইন</button>
+      <p class="center mt"><a href="#" onclick="toggleRecover(event)" style="color:var(--accent);font-weight:700;text-decoration:none">পাসওয়ার্ড ভুলে গেছেন?</a></p>
+      <div id="recoverBox" style="display:none">
+        <div class="fgroup"><label class="lbl">রিকভারি কোড (রেজিস্ট্রেশনের সময় পেয়েছিলেন)</label><input id="recCode" class="inp" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+        <div class="fgroup"><label class="lbl">নতুন পাসওয়ার্ড</label><input id="recNewPass" class="inp" type="password" placeholder="কমপক্ষে ৬ অক্ষর"></div>
+        <button class="btn" style="width:100%" onclick="doRecover()">🔑 পাসওয়ার্ড রিসেট করুন</button>
+        <p class="muted small mt" style="line-height:1.7">রিকভারি কোড না থাকলে: অ্যাডমিন প্যানেল থেকে অ্যাডমিন আপনার পাসওয়ার্ড রিসেট করে দিতে পারবেন। নিজের কম্পিউটারে আটকে গেলে জরুরি উপায় — অ্যাপের ডেটা ফোল্ডারে (<span id="recDataDir">…</span>) <b>password-reset.txt</b> নামে ফাইল বানিয়ে ভেতরে আপনার ইমেইল লিখে অ্যাপ রিস্টার্ট করুন; ওই ফোল্ডারেই <b>password-reset-result.txt</b>-তে অস্থায়ী পাসওয়ার্ড পাবেন।</p>
+      </div>
       <div class="err-msg" id="authErr"></div>
       <p class="muted small" style="line-height:1.6">নতুন? রেজিস্ট্রেশন ট্যাব থেকে ১০ সেকেন্ডে ফ্রি অ্যাকাউন্ট খুলুন। শুধু নিজের বা অনুমতি পাওয়া ভিডিও ব্যবহার করুন।</p>
     </div>
@@ -384,6 +391,19 @@ canvas.chart{width:100%;height:170px}
           <div class="row"><input id="pinInput" class="inp" type="password" inputmode="numeric" placeholder="PIN"><button class="btn btn-sm" onclick="setPin()" data-i18n="save">সেভ</button></div>
           <div class="between mt"><span data-i18n="set_bio">বায়োমেট্রিক (Windows Hello)</span><button class="btn btn-sm" id="bioBtn" onclick="setupBiometric()">চালু করুন</button></div>
           <p class="muted small mt" id="bioStatus"></p>
+          <label class="lbl mt">পাসওয়ার্ড বদলান</label>
+          <div class="row" style="flex-wrap:wrap">
+            <input id="curPass" class="inp" type="password" placeholder="বর্তমান পাসওয়ার্ড" style="flex:1;min-width:150px">
+            <input id="newPass" class="inp" type="password" placeholder="নতুন পাসওয়ার্ড (৬+ অক্ষর)" style="flex:1;min-width:150px">
+            <button class="btn btn-sm" onclick="changePassword()">বদলান</button>
+          </div>
+          <label class="lbl mt">🔑 পাসওয়ার্ড রিকভারি কোড</label>
+          <p class="muted small" id="recStatus" style="line-height:1.7"></p>
+          <div class="row mt" style="flex-wrap:wrap">
+            <input id="recPass" class="inp" type="password" placeholder="নিশ্চিত করতে পাসওয়ার্ড দিন" style="flex:1;min-width:170px">
+            <button class="btn btn-sm" onclick="regenRecovery()">নতুন রিকভারি কোড বানান</button>
+          </div>
+          <p class="muted small mt" style="line-height:1.7">পাসওয়ার্ড ভুলে গেলে এই কোড দিয়েই লগইন পেজ থেকে নতুন পাসওয়ার্ড সেট করা যাবে। কোডটি নিরাপদ জায়গায় লিখে রাখুন — অ্যাপে কোডটি আর দেখা যাবে না।</p>
         </div>
         <div class="card"><h3 class="mb" data-i18n="set_backup">ক্লাউড সিঙ্ক ও ব্যাকআপ</h3>
           <label class="lbl" data-i18n="set_syncfolder">ক্লাউড ফোল্ডার (Google Drive / OneDrive ফোল্ডারের পথ)</label>
@@ -428,7 +448,10 @@ canvas.chart{width:100%;height:170px}
           <p class="muted small mt"><span data-i18n="set_outfolder_now">এখন সেভ হচ্ছে</span>: <b id="outFolder"></b></p>
           <p class="muted small mt" data-i18n="set_outfolder_hint">খালি রাখলে ডিফল্ট ফোল্ডারে সেভ হবে। শুধু ড্রাইভ লিখলেও চলবে (যেমন D:) — ReelStudio ফোল্ডার তৈরি হয়ে যাবে। আগের ভিডিওগুলো আগের ফোল্ডারেই থাকবে।</p>
           <p class="small mt" style="line-height:1.8"><span class="muted" data-i18n="set_ext_hint">ব্রাউজার এক্সটেনশন: ভিডিও পেজে রাইট-ক্লিক → “ReelStudio-তে পাঠাও” (ইনস্টলের সাথে extension ফোল্ডার আছে)।</span></p>
-          <button class="btn btn-sm btn-ghost mt" onclick="openExtGuide()" data-i18n="set_ext_btn">এক্সটেনশন যোগ করার নিয়ম</button>
+          <div class="row mt" style="flex-wrap:wrap">
+            <button class="btn btn-sm" onclick="openExtPage()">🌐 এক্সটেনশন পেজ খুলুন</button>
+            <button class="btn btn-sm btn-ghost" onclick="openExtGuide()" data-i18n="set_ext_btn">এক্সটেনশন যোগ করার নিয়ম</button>
+          </div>
         </div>
       </div>
     </section>
@@ -437,6 +460,11 @@ canvas.chart{width:100%;height:170px}
 </div>
 
 <!-- CHECKOUT MODAL -->
+<div class="modal-bg" id="infoModal"><div class="modal">
+  <h2 id="infoTitle"></h2>
+  <div id="infoBody"></div>
+  <button class="btn mt" style="width:100%" id="infoCloseBtn" onclick="closeInfoModal()">বুঝেছি</button>
+</div></div>
 <div class="modal-bg" id="checkoutModal"><div class="modal">
   <h2 id="coTitle">প্ল্যান কিনুন</h2>
   <div class="seg mb" id="coMethod"><button class="on" data-v="bkash">bKash</button><button data-v="nagad">Nagad</button><button data-v="stripe" id="coStripeBtn">কার্ড (Stripe)</button></div>
@@ -517,6 +545,7 @@ async function doAuth(){
   try{
     const d=await api(authMode==='reg'?'/api/register':'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     me=d.user; enterApp();
+    if(d.recoveryCode) showRecoveryCode(d.recoveryCode,'অ্যাকাউন্ট তৈরি হয়েছে! এই রিকভারি কোডটি এখনই নিরাপদ জায়গায় লিখে রাখুন — পাসওয়ার্ড ভুলে গেলে এটাই ফেরার উপায়। কোডটি আর দেখানো হবে না।');
   }catch(e){$('authErr').textContent=e.message}
 }
 function b64uToBuf(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';const b=atob(s);const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u.buffer}
@@ -539,6 +568,43 @@ async function setupBiometric(){
     toast('বায়োমেট্রিক লগইন চালু হয়েছে'); refreshMe();
   }catch(e){toast('বায়োমেট্রিক সেটআপ হয়নি: '+e.message+' (Windows Hello চালু আছে কিনা দেখুন)')}
 }
+function showInfoModal(title,html){$('infoTitle').textContent=title;$('infoBody').innerHTML=html;$('infoModal').classList.add('on')}
+function closeInfoModal(){$('infoModal').classList.remove('on')}
+function showRecoveryCode(code,note){
+  showInfoModal('🔑 আপনার রিকভারি কোড','<p class="muted" style="line-height:1.7">'+note+'</p><div style="font-size:26px;font-weight:700;letter-spacing:2px;text-align:center;padding:18px;margin:14px 0;background:var(--bg2,rgba(0,0,0,.25));border:1px dashed var(--accent);border-radius:14px">'+code+'</div><button class="btn btn-ghost" style="width:100%" onclick="copyText(\''+code+'\')">📋 কোডটি কপি করুন</button>');
+}
+function copyText(t){if(navigator.clipboard)navigator.clipboard.writeText(t);toast('কপি হয়েছে ✓')}
+function toggleRecover(e){e.preventDefault();const b=$('recoverBox');b.style.display=b.style.display==='none'?'block':'none';if(b.style.display==='block'){$('recDataDir').textContent=appDataDir||'অ্যাপের ডেটা ফোল্ডার'}}
+async function doRecover(){
+  $('authErr').textContent='';
+  try{
+    const d=await api('/api/auth/recover',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('authEmail').value,code:$('recCode').value,newPassword:$('recNewPass').value})});
+    $('authPass').value=$('recNewPass').value;
+    showRecoveryCode(d.recoveryCode,'পাসওয়ার্ড রিসেট হয়েছে! এখন নতুন পাসওয়ার্ড দিয়ে লগইন করুন। পুরনো কোড বাতিল — এই নতুন কোডটি সংরক্ষণ করুন।');
+    $('recoverBox').style.display='none';
+  }catch(e){$('authErr').textContent=e.message}
+}
+async function changePassword(){
+  try{
+    const d=await api('/api/auth/change-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current:$('curPass').value,new:$('newPass').value})});
+    me=d.user; $('curPass').value=''; $('newPass').value=''; toast('পাসওয়ার্ড বদলানো হয়েছে ✓');
+  }catch(e){toast(e.message)}
+}
+async function regenRecovery(){
+  try{
+    const d=await api('/api/auth/recovery/regenerate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('recPass').value})});
+    me=d.user; $('recPass').value=''; renderRecStatus();
+    showRecoveryCode(d.recoveryCode,'নতুন রিকভারি কোড তৈরি হয়েছে। আগের কোড বাতিল। এই কোডটি নিরাপদ জায়গায় লিখে রাখুন।');
+  }catch(e){toast(e.message)}
+}
+function renderRecStatus(){const el=$('recStatus');if(!el||!me)return;el.textContent=me.hasRecoveryCode?'✓ রিকভারি কোড সেট আছে। নতুন কোড বানালে আগেরটি বাতিল হবে।':'⚠️ এখনো রিকভারি কোড নেই — পাসওয়ার্ড ভুলে গেলে ফেরা যাবে না। এখনই একটি কোড বানিয়ে সংরক্ষণ করুন।'}
+async function adminResetPass(id,email){
+  if(!confirm(email+' — এই ইউজারের পাসওয়ার্ড রিসেট করবেন? অস্থায়ী পাসওয়ার্ড তৈরি হবে, সেটি ইউজারকে জানাতে হবে।'))return;
+  try{
+    const d=await api('/api/admin/users/'+id+'/reset-password',{method:'POST'});
+    showInfoModal('🔑 অস্থায়ী পাসওয়ার্ড','<p class="muted" style="line-height:1.7">'+esc(d.email)+' এর অস্থায়ী পাসওয়ার্ড (একবারই দেখানো হচ্ছে — ইউজারকে জানিয়ে দিন):</p><div style="font-size:26px;font-weight:700;letter-spacing:2px;text-align:center;padding:18px;margin:14px 0;background:rgba(0,0,0,.25);border:1px dashed var(--accent);border-radius:14px">'+d.tempPassword+'</div><button class="btn btn-ghost" style="width:100%" onclick="copyText(\''+d.tempPassword+'\')">📋 কপি করুন</button><p class="muted small mt">ইউজার এই পাসওয়ার্ড দিয়ে লগইন করলেই অ্যাপ নতুন পাসওয়ার্ড সেট করতে বলবে।</p>');
+  }catch(e){toast(e.message)}
+}
 async function logout(){await api('/api/logout',{method:'POST'});location.reload()}
 async function refreshMe(){const d=await api('/api/me');me=d.user;if(me)renderUserBits()}
 function renderUserBits(){
@@ -552,7 +618,8 @@ function renderUserBits(){
 function enterApp(){
   $('authView').style.display='none';$('appView').style.display='block';
   applyThemeFromSettings(); renderUserBits(); applyLang();
-  showView('dashboard'); loadDashboard(); loadNotifs(); checkPending(); loadBrand(); loadEngine(); applyFeatureGates();
+  showView('dashboard'); loadDashboard(); loadNotifs(); checkPending(); loadBrand(); loadEngine(); applyFeatureGates(); renderRecStatus();
+  if(me.mustChangePass) setTimeout(()=>showInfoModal('নতুন পাসওয়ার্ড সেট করুন','<p class="muted" style="line-height:1.7">আপনি অস্থায়ী পাসওয়ার্ড দিয়ে লগইন করেছেন। নিরাপত্তার জন্য এখনই নিজের নতুন পাসওয়ার্ড সেট করুন — Settings → নিরাপত্তা → পাসওয়ার্ড বদলান।</p>'),600);
   if(pollTimer)clearInterval(pollTimer);
   pollTimer=setInterval(()=>{loadNotifs(true); const cur=document.querySelector('.view.on'); if(cur&&['view-dashboard','view-jobs','view-jobdetail'].includes(cur.id)){refreshJobsViews()}},3000);
 }
@@ -592,7 +659,7 @@ async function updateEngine(){
   catch(e){ $('engMsg').textContent=e.message; }
   $('engUpdateBtn').disabled=false;
 }
-let defaultOutRoot='';
+let defaultOutRoot=''; let appDataDir='';
 function renderOutFolder(){
   const eff=(me&&me.settings&&me.settings.outputFolder)?me.settings.outputFolder:defaultOutRoot;
   const of=$('outFolder'); if(of) of.textContent=eff||'';
@@ -1028,6 +1095,7 @@ async function loadAdmin(){
       <td><div class="row" style="flex-wrap:wrap">
         <button class="btn btn-sm ${u.compFree?'btn-danger':'btn-ghost'}" onclick="adminToggle(${u.id},'compFree',${!u.compFree})">${u.compFree?'ফ্রি অ্যাক্সেস বন্ধ':'ফ্রি অ্যাক্সেস দিন'}</button>
         <button class="btn btn-sm btn-ghost" onclick="adminStopSub(${u.id})">সাবস্ক্রিপশন বন্ধ</button>
+        <button class="btn btn-sm btn-ghost" onclick="adminResetPass(${u.id},'${esc(u.email)}')">🔑 পাসওয়ার্ড রিসেট</button>
         <button class="btn btn-sm ${u.suspended?'':'btn-danger'}" onclick="adminToggle(${u.id},'suspended',${!u.suspended})">${u.suspended?'চালু করুন':'অ্যাকাউন্ট বন্ধ'}</button>
         ${me.role==='superadmin'&&u.role!=='superadmin'?`<button class="btn btn-sm btn-ghost" onclick="adminRole(${u.id},'${u.role==='admin'?'user':'admin'}')">${u.role==='admin'?'Admin সরান':'Admin বানান'}</button>`:''}
       </div></td></tr>`).join('')}</table>`;
@@ -1083,7 +1151,23 @@ async function importFromSync(){
   const fd=new FormData();fd.append('password',$('syncPass').value);
   try{await api('/api/backup/import',{method:'POST',body:fd});toast('ক্লাউড থেকে রিস্টোর হয়েছে — আবার লগইন করুন');setTimeout(()=>location.reload(),1200)}catch(e){toast(e.message)}
 }
-function openExtGuide(){toast('Chrome-এ chrome://extensions খুলুন → Developer mode চালু করুন → Load unpacked → ইনস্টল ফোল্ডারের extension ফোল্ডার বেছে নিন। তারপর যেকোনো ভিডিও পেজে রাইট-ক্লিক → ReelStudio-তে পাঠাও।')}
+async function openExtPage(){
+  try{const d=await api('/api/ext/open-page',{method:'POST'});toast(d.browser+'-এর এক্সটেনশন পেজ খোলা হয়েছে — ReelStudio কার্ডের টগল চালু করুন')}
+  catch(e){toast(e.message)}
+}
+function openExtGuide(){
+  showInfoModal('🧩 এক্সটেনশন চালু করার নিয়ম',`
+  <p class="muted" style="line-height:1.8"><b>ইনস্টলের সময় এক্সটেনশন অটো যোগ হয়ে যায়</b> — শুধু ব্রাউজারে একবার চালু করতে হয়:</p>
+  <ol style="line-height:2;padding-left:20px;margin-top:8px">
+    <li>ব্রাউজারে <b>chrome://extensions</b> খুলুন (নিচের বোতামেও খুলতে পারবেন)</li>
+    <li><b>ReelStudio AI</b> কার্ডে টগল/সুইচটি <b>চালু (নীল)</b> করুন</li>
+    <li>ব্রাউজার খুললে "Add extension" প্রম্পট এলে ওই বোতামে ক্লিক করুন</li>
+  </ol>
+  <div class="note" style="margin-top:12px"><b>"This extension is not listed in the Chrome Web Store…" লেখা দেখালে ভয় নেই</b> — Web Store-এর বাইরের সব এক্সটেনশনের জন্যই Chrome এই সতর্কবার্তা দেখায়। কার্ডের টগল চালু করলেই এক্সটেনশন চলবে, প্রতিবার আর লাগবে না।</div>
+  <p class="muted" style="line-height:1.8;margin-top:12px"><b>টগল কাজ না করলে (ম্যানুয়াল উপায়):</b> chrome://extensions → ডানদিকে উপরে <b>Developer mode</b> চালু করুন → <b>Load unpacked</b> → ইনস্টল ফোল্ডারের <b>extension</b> ফোল্ডার বেছে নিন। এভাবে যোগ করলে সতর্কবার্তা ছাড়াই চলবে।</p>
+  <p class="muted" style="line-height:1.8;margin-top:10px">চালু হলে: যেকোনো ভিডিও পেজে <b>রাইট-ক্লিক → "ReelStudio-তে পাঠাও"</b> — লিংক অ্যাপে চলে আসবে।</p>
+  <button class="btn mt" style="width:100%" onclick="openExtPage()">🌐 ব্রাউজারের এক্সটেনশন পেজ খুলুন</button>`);
+}
 
 // ---------- modals ----------
 function openModal(id){$(id).classList.add('on')}
@@ -1104,7 +1188,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('#notifPanel')&&!e.ta
 (async()=>{
   try{
     const d=await api('/api/me');
-    $('appVer').textContent=d.version||'1.0.0'; defaultOutRoot=d.defaultOutputRoot||d.outputRoot||''; renderOutFolder();
+    $('appVer').textContent=d.version||'1.0.0'; defaultOutRoot=d.defaultOutputRoot||d.outputRoot||''; appDataDir=d.dataDir||''; const rd=$('recDataDir'); if(rd) rd.textContent=appDataDir||'অ্যাপের ডেটা ফোল্ডার'; renderOutFolder();
     if(d.user){me=d.user;enterApp()}
   }catch(e){}
 })();
