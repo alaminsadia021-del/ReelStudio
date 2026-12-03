@@ -403,7 +403,7 @@ canvas.chart{width:100%;height:170px}
             <input id="recPass" class="inp" type="password" placeholder="নিশ্চিত করতে পাসওয়ার্ড দিন" style="flex:1;min-width:170px">
             <button class="btn btn-sm" onclick="regenRecovery()">নতুন রিকভারি কোড বানান</button>
           </div>
-          <p class="muted small mt" style="line-height:1.7">পাসওয়ার্ড ভুলে গেলে এই কোড দিয়েই লগইন পেজ থেকে নতুন পাসওয়ার্ড সেট করা যাবে। কোডটি নিরাপদ জায়গায় লিখে রাখুন — অ্যাপে কোডটি আর দেখা যাবে না।</p>
+          <p class="muted small mt" style="line-height:1.7">পাসওয়ার্ড ভুলে গেলে এই কোড দিয়েই লগইন পেজ থেকে নতুন পাসওয়ার্ড সেট করা যাবে। কোডটি ইনস্টল ফোল্ডারে <b>ReelStudio-Account-…txt</b> ফাইলে সংরক্ষিত থাকে — ফাইলটি অন্য কাউকে দেবেন না।</p>
         </div>
         <div class="card"><h3 class="mb" data-i18n="set_backup">ক্লাউড সিঙ্ক ও ব্যাকআপ</h3>
           <label class="lbl" data-i18n="set_syncfolder">ক্লাউড ফোল্ডার (Google Drive / OneDrive ফোল্ডারের পথ)</label>
@@ -545,7 +545,7 @@ async function doAuth(){
   try{
     const d=await api(authMode==='reg'?'/api/register':'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     me=d.user; enterApp();
-    if(d.recoveryCode) showRecoveryCode(d.recoveryCode,'অ্যাকাউন্ট তৈরি হয়েছে! এই রিকভারি কোডটি এখনই নিরাপদ জায়গায় লিখে রাখুন — পাসওয়ার্ড ভুলে গেলে এটাই ফেরার উপায়। কোডটি আর দেখানো হবে না।');
+    if(d.recoveryCode) showRecoveryCode(d.recoveryCode,'অ্যাকাউন্ট তৈরি হয়েছে! এই রিকভারি কোডটি ইনস্টল ফোল্ডারের টেক্সট ফাইলেও সংরক্ষিত হয়েছে'+(d.accountInfoPath?(' ('+d.accountInfoPath+')'):'')+'। পাসওয়ার্ড ভুলে গেলে এটাই ফেরার উপায় — কোডটি অন্য কাউকে দেবেন না।');
   }catch(e){$('authErr').textContent=e.message}
 }
 function b64uToBuf(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';const b=atob(s);const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u.buffer}
@@ -580,7 +580,7 @@ async function doRecover(){
   try{
     const d=await api('/api/auth/recover',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('authEmail').value,code:$('recCode').value,newPassword:$('recNewPass').value})});
     $('authPass').value=$('recNewPass').value;
-    showRecoveryCode(d.recoveryCode,'পাসওয়ার্ড রিসেট হয়েছে! এখন নতুন পাসওয়ার্ড দিয়ে লগইন করুন। পুরনো কোড বাতিল — এই নতুন কোডটি সংরক্ষণ করুন।');
+    showRecoveryCode(d.recoveryCode,'পাসওয়ার্ড রিসেট হয়েছে! এখন নতুন পাসওয়ার্ড দিয়ে লগইন করুন। পুরনো কোড বাতিল — নতুন কোডটি ইনস্টল ফোল্ডারের টেক্সট ফাইলে আপডেট হয়ে গেছে।');
     $('recoverBox').style.display='none';
   }catch(e){$('authErr').textContent=e.message}
 }
@@ -594,7 +594,7 @@ async function regenRecovery(){
   try{
     const d=await api('/api/auth/recovery/regenerate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('recPass').value})});
     me=d.user; $('recPass').value=''; renderRecStatus();
-    showRecoveryCode(d.recoveryCode,'নতুন রিকভারি কোড তৈরি হয়েছে। আগের কোড বাতিল। এই কোডটি নিরাপদ জায়গায় লিখে রাখুন।');
+    showRecoveryCode(d.recoveryCode,'নতুন রিকভারি কোড তৈরি হয়েছে। আগের কোড বাতিল। কোডটি ইনস্টল ফোল্ডারের টেক্সট ফাইলে আপডেট হয়ে গেছে'+(d.accountInfoPath?(' ('+d.accountInfoPath+')'):'')+'।');
   }catch(e){toast(e.message)}
 }
 function renderRecStatus(){const el=$('recStatus');if(!el||!me)return;el.textContent=me.hasRecoveryCode?'✓ রিকভারি কোড সেট আছে। নতুন কোড বানালে আগেরটি বাতিল হবে।':'⚠️ এখনো রিকভারি কোড নেই — পাসওয়ার্ড ভুলে গেলে ফেরা যাবে না। এখনই একটি কোড বানিয়ে সংরক্ষণ করুন।'}

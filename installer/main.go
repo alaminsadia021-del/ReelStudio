@@ -48,6 +48,7 @@ type setupState struct {
 	log        []string
 	err        string
 	dir        string
+	dataDir    string
 	isUpdate   bool
 	launched   bool
 }
@@ -74,7 +75,7 @@ func (s *setupState) snapshot() map[string]any {
 	return map[string]any{
 		"phase": s.phase, "phaseLabel": s.phaseLabel, "percent": s.percent,
 		"current": s.current, "log": logCopy, "error": s.err,
-		"dir": s.dir, "isUpdate": s.isUpdate,
+		"dir": s.dir, "dataDir": s.dataDir, "isUpdate": s.isUpdate,
 	}
 }
 
@@ -147,6 +148,8 @@ func handleState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"version": setupVersion, "defaultDir": def, "existing": existing,
 		"browsers": browsers, "extAvailable": extID != "",
+		"drives": listDrives(), "dataDir": currentDataDir(),
+		"dataInInstallFolder": dataInInstallFolder(),
 	})
 }
 
@@ -183,7 +186,8 @@ func handlePickFolder(w http.ResponseWriter, r *http.Request) {
 
 func handleInstall(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Dir string `json:"dir"`
+		Dir          string `json:"dir"`
+		DataInFolder bool   `json:"dataInFolder"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	def := defaultInstallDir()
@@ -205,7 +209,7 @@ func handleInstall(w http.ResponseWriter, r *http.Request) {
 	st.err = ""
 	st.dir = dir
 	st.mu.Unlock()
-	go runInstall(dir)
+	go runInstall(dir, req.DataInFolder)
 	writeJSON(w, 200, map[string]any{"ok": true, "dir": dir})
 }
 
@@ -255,7 +259,7 @@ func handleLaunch(w http.ResponseWriter, r *http.Request) {
 
 // ---------- install flow ----------
 
-func runInstall(dir string) {
+func runInstall(dir string, dataInFolder bool) {
 	fail := func(err error) {
 		st.mu.Lock()
 		st.phase = "error"
@@ -286,6 +290,11 @@ func runInstall(dir string) {
 	}
 	_ = os.WriteFile(filepath.Join(dir, "version.txt"), []byte(setupVersion), 0o644)
 	writeUninstaller(dir)
+	finalData := applyDataLocation(dir, dataInFolder)
+	st.mu.Lock()
+	st.dataDir = finalData
+	st.mu.Unlock()
+	st.addLog("ডেটা ফোল্ডার: " + finalData)
 	if runtime.GOOS == "windows" {
 		st.addLog("শর্টকাট তৈরি হচ্ছে…")
 		createShortcuts(dir)
@@ -342,6 +351,112 @@ func registerExtension(dir string, chosen []string) ([]map[string]any, string) {
 	return results, "এক্সটেনশন যোগ করা যায়নি — ইনস্টল ফোল্ডারের extension ফোল্ডারটি chrome://extensions থেকে Load unpacked করুন।"
 }
 
+// ---------- data location ----------
+
+func listDrives() []string {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	var out []string
+	for _, d := range []string{"C", "D", "E", "F", "G", "H"} {
+		root := d + ":\\"
+		if _, err := os.Stat(root); err == nil {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func appDataDefault() string {
+	if runtime.GOOS == "windows" {
+		base := os.Getenv("LOCALAPPDATA")
+		if base == "" {
+			home, _ := os.UserHomeDir()
+			base = filepath.Join(home, "AppData", "Local")
+		}
+		return filepath.Join(base, "ReelStudio")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "share", "ReelStudio")
+}
+
+// currentDataDir reports where the app's data lives right now.
+func currentDataDir() string {
+	def := defaultInstallDir()
+	if _, err := os.Stat(filepath.Join(def, "portable.txt")); err == nil {
+		return filepath.Join(def, "data")
+	}
+	return appDataDefault()
+}
+
+func dataInInstallFolder() bool {
+	def := defaultInstallDir()
+	_, err := os.Stat(filepath.Join(def, "portable.txt"))
+	return err == nil
+}
+
+// applyDataLocation honors the "keep data in the install folder" choice:
+// writes/removes portable.txt and migrates existing data when needed.
+// Returns the final data directory.
+func applyDataLocation(dir string, inFolder bool) string {
+	target := appDataDefault()
+	if inFolder {
+		target = filepath.Join(dir, "data")
+		_ = os.WriteFile(filepath.Join(dir, "portable.txt"), []byte("ReelStudio data stays in this folder.\r\n"), 0o644)
+	} else {
+		_ = os.Remove(filepath.Join(dir, "portable.txt"))
+	}
+	// Migrate existing data into the target if the target has none yet.
+	if _, err := os.Stat(filepath.Join(target, "store.enc")); err != nil {
+		for _, src := range []string{appDataDefault(), filepath.Join(defaultInstallDir(), "data"), filepath.Join(dir, "data")} {
+			if src == target {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(src, "store.enc")); err == nil {
+				st.addLog("আগের ডেটা নতুন ফোল্ডারে আনা হচ্ছে…")
+				if err := copyDir(src, target); err == nil {
+					st.addLog("✓ ডেটা আনা হয়েছে (আগের কপি ব্যাকআপ হিসেবে রয়ে গেছে)")
+				}
+				break
+			}
+		}
+	}
+	_ = os.MkdirAll(target, 0o755)
+	return target
+}
+
+func copyDir(src, dst string) error {
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		_ = os.MkdirAll(filepath.Dir(target), 0o755)
+		out, err := os.Create(target)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		_, err = io.Copy(out, in)
+		return err
+	})
+}
+
 // ---------- silent mode ----------
 
 func runSilent() {
@@ -369,6 +484,7 @@ func runSilent() {
 	}
 	_ = os.WriteFile(filepath.Join(dir, "version.txt"), []byte(setupVersion), 0o644)
 	writeUninstaller(dir)
+	applyDataLocation(dir, hasArg("DATAINFOLDER"))
 	if runtime.GOOS == "windows" {
 		createShortcuts(dir)
 		registerUninstall(dir)

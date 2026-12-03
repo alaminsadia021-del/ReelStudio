@@ -115,6 +115,34 @@ func recoverSucceeded(email string) {
 	recoverMu.Unlock()
 }
 
+// ---------- account info file ----------
+
+// writeAccountInfoFile saves the user's recovery code as a text file in
+// the install folder (falling back to the data folder), so the user can
+// always find it. The password itself is never written anywhere — the
+// recovery code resets it safely. Returns the path written, "" on failure.
+func writeAccountInfoFile(u *User, code string) string {
+	safe := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return '_'
+	}, strings.ToLower(u.Email))
+	name := "ReelStudio-Account-" + safe + ".txt"
+	content := fmt.Sprintf("ReelStudio AI — আমার অ্যাকাউন্ট তথ্য\n================================\nনাম: %s\nইমেইল: %s\nরিকভারি কোড: %s\nতৈরি: %s\n\nপাসওয়ার্ড ভুলে গেলে:\n1. ReelStudio খুলুন, লগইন পেজে \"পাসওয়ার্ড ভুলে গেছেন?\" চাপুন\n2. ইমেইল ও এই রিকভারি কোড দিয়ে নতুন পাসওয়ার্ড সেট করুন\n3. রিসেটের পর নতুন কোড আসবে — এই ফাইলটি তখন আপডেট হয়ে যাবে\n\nনিরাপত্তার জন্য আপনার পাসওয়ার্ড এই ফাইলে লেখা হয় না — রিকভারি কোড দিয়েই পাসওয়ার্ড বদলানো যায়।\nএই ফাইলটি অন্য কাউকে দেবেন না।\n",
+		u.Name, u.Email, code, time.Now().Format("2006-01-02 15:04"))
+	for _, dir := range []string{exeDir, dataDir} {
+		if dir == "" {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
 // ---------- handlers ----------
 
 func handleRecover(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +183,8 @@ func handleRecover(w http.ResponseWriter, r *http.Request) {
 	dropSessionsFor(u.ID, "")
 	notifyLocked(u.ID, "security", "আপনার পাসওয়ার্ড রিকভারি কোড দিয়ে রিসেট করা হয়েছে।")
 	saveStoreLocked()
-	writeJSON(w, 200, map[string]any{"ok": true, "recoveryCode": newCode})
+	infoPath := writeAccountInfoFile(u, newCode)
+	writeJSON(w, 200, map[string]any{"ok": true, "recoveryCode": newCode, "accountInfoPath": infoPath})
 }
 
 func handleChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -214,7 +243,8 @@ func handleRegenerateRecovery(w http.ResponseWriter, r *http.Request) {
 	code := genRecoveryCode()
 	real.RecoveryHash = hashRecoveryCode(code)
 	saveStoreLocked()
-	writeJSON(w, 200, map[string]any{"ok": true, "recoveryCode": code, "user": publicUser(real)})
+	infoPath := writeAccountInfoFile(real, code)
+	writeJSON(w, 200, map[string]any{"ok": true, "recoveryCode": code, "accountInfoPath": infoPath, "user": publicUser(real)})
 }
 
 func handleAdminResetPassword(w http.ResponseWriter, r *http.Request) {

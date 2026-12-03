@@ -40,15 +40,16 @@ var iconICO []byte
 
 var version = "1.0.0"
 
+// Super-admin accounts are recognized by email hash only — the actual
+// admin email addresses never appear in any shipped file or binary.
 var superAdminEmailHashes = map[string]bool{
-	"0000af652c8a026aa87ce282bb80bd5c1a7fa1a33cf30a1423276be5d98e7135": true,
 	"6fed535e30489e7274dea619d8b8a32810f297beaefda46f6fbc145c58eabfce": true,
+	"0000af652c8a026aa87ce282bb80bd5c1a7fa1a33cf30a1423276be5d98e7135": true,
 	"bb478e74bda61e6591d6375d09c6c165395ab538c9689eafe3f781f645dfbb33": true,
 }
 
 func isSuperAdminEmail(email string) bool {
-	h := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
-	return superAdminEmailHashes[hex.EncodeToString(h[:])]
+	return superAdminEmailHashes[sha256Hex(strings.ToLower(strings.TrimSpace(email)))]
 }
 
 var (
@@ -822,7 +823,8 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 	notifyLocked(u.ID, "welcome", "ReelStudio-তে স্বাগতম! প্রথম ভিডিও লিংক দিয়ে ৪টি ফ্রি রিলস বানিয়ে দেখুন।")
 	saveStoreLocked()
 	setSession(w, u.ID)
-	writeJSON(w, 200, map[string]any{"user": publicUser(&u), "recoveryCode": recoveryCode})
+	infoPath := writeAccountInfoFile(&u, recoveryCode)
+	writeJSON(w, 200, map[string]any{"user": publicUser(&u), "recoveryCode": recoveryCode, "accountInfoPath": infoPath})
 }
 
 func handleLogin(w http.ResponseWriter, r *http.Request) {

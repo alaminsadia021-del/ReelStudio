@@ -61,11 +61,17 @@ h1{font-size:25px;font-weight:700;line-height:1.2}
   <div id="step1">
     <div class="note hidden" id="updateNote"></div>
     <label class="lbl">কোথায় ইনস্টল করবেন? (যেকোনো ড্রাইভ বেছে নিতে পারেন)</label>
+    <div class="row" id="driveRow" style="margin-bottom:10px"></div>
     <div class="row">
-      <input class="inp" id="dirInput" style="flex:1;min-width:260px">
+      <input class="inp" id="dirInput" style="flex:1;min-width:260px" oninput="onDirChange()">
       <button class="btn btn-ghost" onclick="pickFolder()">📁 বেছে নিন</button>
     </div>
     <p class="muted" style="margin-top:8px">শুধু ড্রাইভ লিখলেও চলবে (যেমন D:) — ReelStudio ফোল্ডার তৈরি হয়ে যাবে। ডেস্কটপ ও Start Menu-তে শর্টকাট তৈরি হবে।</p>
+    <label class="row" style="margin-top:14px;cursor:pointer;align-items:flex-start;flex-wrap:nowrap">
+      <input type="checkbox" id="dataInFolder" style="width:20px;height:20px;margin-top:2px;accent-color:#ec4899">
+      <span style="line-height:1.6"><b>ডেটাও ইনস্টল ফোল্ডারেই রাখুন</b><br><span class="muted">অ্যাকাউন্ট, হিস্ট্রি ও সেটিংস ইনস্টল ফোল্ডারের <b>data</b> ফোল্ডারে থাকবে — AppData-তে যাবে না। আগের ডেটা থাকলে অটো আনা হবে।</span></span>
+    </label>
+    <p class="muted" style="margin-top:8px" id="curDataNote"></p>
     <div class="err hidden" id="err1"></div>
     <button class="btn btn-big" id="installBtn" onclick="startInstall()">ইনস্টল করুন ➜</button>
   </div>
@@ -104,6 +110,7 @@ h1{font-size:25px;font-weight:700;line-height:1.2}
     <div class="bigcheck">✅</div>
     <h1 style="font-size:22px">ইনস্টল সম্পন্ন!</h1>
     <p class="muted" style="margin-top:8px" id="doneMsg">ReelStudio চালু হচ্ছে…</p>
+    <p class="muted" style="margin-top:10px;line-height:1.8" id="donePaths"></p>
     <button class="btn btn-big" onclick="launchApp()">▶ ReelStudio চালু করুন</button>
     <button class="btn btn-ghost btn-big" onclick="quitSetup()">সেটআপ বন্ধ করুন</button>
   </div>
@@ -118,6 +125,12 @@ async function loadState(){
   S=await api('/api/state');
   $('ver').textContent=S.version;
   $('dirInput').value=S.defaultDir;
+  const dr=$('driveRow');
+  let dh='<button class="btn btn-ghost" style="padding:9px 14px" onclick="setDir(S.defaultDir)">ডিফল্ট ফোল্ডার</button>';
+  (S.drives||[]).forEach(d=>{dh+='<button class="btn btn-ghost" style="padding:9px 14px" onclick="setDir(\''+d+':\\\\ReelStudio\')">'+d+': ড্রাইভ</button>'});
+  dr.innerHTML=dh;
+  if(S.dataInInstallFolder) $('dataInFolder').checked=true;
+  $('curDataNote').textContent=S.dataDir?('বর্তমান ডেটা ফোল্ডার: '+S.dataDir):'';
   if(S.existing&&S.existing.found){
     const n=$('updateNote');n.classList.remove('hidden');
     n.innerHTML='🔄 আগের সংস্করণ পাওয়া গেছে ('+S.existing.version+')। আনইনস্টল করার দরকার নেই — সরাসরি আপডেট হবে, আপনার অ্যাকাউন্ট ও ভিডিও ঠিক থাকবে।';
@@ -128,8 +141,14 @@ async function loadState(){
     bw.innerHTML=S.browsers.map((b,i)=>'<div class="browser"><span class="ic">'+b.icon+'</span><div><div class="nm">'+b.name+'</div><div class="st" id="bst'+i+'">এক্সটেনশন যোগ করা যাবে</div></div><label class="switch"><input type="checkbox" id="btog'+i+'" checked><span class="tr"></span></label></div>').join('');
   }
 }
+function setDir(d){$('dirInput').value=d;onDirChange()}
+function onDirChange(){
+  const v=$('dirInput').value.trim().toLowerCase();
+  const def=(S.defaultDir||'').toLowerCase();
+  if(v&&v!==def) $('dataInFolder').checked=true;
+}
 async function pickFolder(){
-  try{const d=await api('/api/pick-folder',{method:'POST'});if(d.ok&&d.path)$('dirInput').value=d.path}
+  try{const d=await api('/api/pick-folder',{method:'POST'});if(d.ok&&d.path){$('dirInput').value=d.path;onDirChange()}}
   catch(e){showErr(1,e.message)}
 }
 function showErr(step,msg){const e=$('err'+step);e.textContent=msg;e.classList.remove('hidden')}
@@ -137,7 +156,7 @@ async function startInstall(){
   $('err1').classList.add('hidden');
   const dir=$('dirInput').value.trim();
   try{
-    await api('/api/install',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir})});
+    await api('/api/install',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir,dataInFolder:$('dataInFolder').checked})});
     setStep(2);poll();
   }catch(e){showErr(1,e.message)}
 }
@@ -152,7 +171,7 @@ function poll(){
       $('log').innerHTML=(p.log||[]).map(l=>'<div>'+l+'</div>').join('');
       $('log').scrollTop=1e9;
       if(p.phase==='error'){clearInterval(pollTimer);showErr(2,p.error||'ইনস্টলে সমস্যা হয়েছে');$('retryBtn').classList.remove('hidden')}
-      if(p.phase==='installed'){clearInterval(pollTimer);setStep(3)}
+      if(p.phase==='installed'){clearInterval(pollTimer);window._instDir=p.dir;window._dataDir=p.dataDir;setStep(3)}
     }catch(e){}
   },300);
 }
@@ -173,6 +192,7 @@ async function doExtension(){
 async function openBrowser(){try{await api('/api/open-browser',{method:'POST'})}catch(e){}}
 function finish(withExt){
   setStep(4);
+  $('donePaths').innerHTML='ইনস্টল হয়েছে: <b>'+(window._instDir||'')+'</b>'+(window._dataDir?'<br>ডেটা ফোল্ডার: <b>'+window._dataDir+'</b>':'');
   $('doneMsg').textContent='ReelStudio চালু হচ্ছে… ডেস্কটপের আইকন থেকেও পরে চালাতে পারবেন।';
   setTimeout(launchApp,1200);
 }
