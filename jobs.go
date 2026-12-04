@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -194,12 +195,12 @@ func handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	if reelLen > 90 {
 		reelLen = 90
 	}
-	storyMins := getInt("storyMins", 12)
-	if storyMins < 2 {
-		storyMins = 2
+	storyMins := getInt("storyMins", 0) // 0 = auto by duration
+	if storyMins < 0 {
+		storyMins = 0
 	}
-	if storyMins > 30 {
-		storyMins = 30
+	if storyMins > 60 {
+		storyMins = 60
 	}
 	aspect := get("aspect")
 	if aspect != "16:9" && aspect != "1:1" && aspect != "4:5" {
@@ -225,7 +226,7 @@ func handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		Fit: fit, CropX: get("cropX"),
 		MusicFile: musicFile, MusicVol: getFloat("musicVol", 0.25),
 		KeepAudio: get("keepAudio") != "0",
-		LogoFile: logoFile, LogoPos: logoPos, LogoSize: getInt("logoSize", 18),
+		LogoFile:  logoFile, LogoPos: logoPos, LogoSize: getInt("logoSize", 18),
 		LogoOpacity: getFloat("logoOpacity", 1),
 		TextOverlay: get("textOverlay"), TextPos: textPos,
 		LiveMinutes: getInt("liveMinutes", 0),
@@ -549,7 +550,17 @@ func handleRerender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src := filepath.Join(jobsDir, strconv.Itoa(id), "src.mp4")
-	if _, err := os.Stat(src); err != nil {
+	var rms *mediaSource
+	if _, err := os.Stat(src); err == nil {
+		d, ha := probeVideo(src)
+		rms = fileSource(src, d, ha)
+	} else if j.SourceType == "url" && j.LiveMinutes == 0 {
+		// streamed job: re-fetch stream URLs for the edit
+		if info, ferr := fetchStreamInfo(r.Context(), j.Source); ferr == nil {
+			rms = info.renderSource(j.Quality)
+		}
+	}
+	if rms == nil {
 		storeMu.Unlock()
 		writeErr(w, 409, "মূল ভিডিও আর নেই — নতুন কাজ তৈরি করুন")
 		return
@@ -580,7 +591,7 @@ func handleRerender(w http.ResponseWriter, r *http.Request) {
 		ctx := context.Background()
 		tmp := out.File + ".tmp.mp4"
 		applyFeatures(&editJob, featuresFor(u))
-	err := renderSegment(ctx, &editJob, src, start, end-start, tmp, loadCues(id), func(p float64) {
+		err := renderSegment(ctx, &editJob, rms, start, end-start, tmp, loadCues(id), func(p float64) {
 			setJobProgress(id, "rendering", "এডিট করা অংশ রেন্ডার হচ্ছে…", p)
 		})
 		storeMu.Lock()
@@ -703,16 +714,44 @@ func processJob(job Job) {
 		}
 	}
 
-	// 1) get source video
-	if _, err := os.Stat(src); err != nil {
-		if job.SourceType == "file" {
+	// 1) obtain the media source — URL jobs stream directly (no full
+	// download); file/live jobs use a local file. Streaming failures
+	// fall back to the classic download path.
+	var ms *mediaSource
+	var sInfo *streamInfo
+	var chapters []chapterRange
+	streamMode := false
+	dur := 0.0
+	downloadToFile := func() bool {
+		if _, err := os.Stat(src); err != nil {
+			if err := downloadSource(ctx, &job, src); err != nil {
+				if cancelled() {
+					return false
+				}
+				fail(err.Error())
+				return false
+			}
+		}
+		d, ha := probeVideo(src)
+		dur = d
+		ms = fileSource(src, d, ha)
+		streamMode = false
+		return true
+	}
+	if job.SourceType == "file" {
+		if _, err := os.Stat(src); err != nil {
 			setJobProgress(job.ID, "downloading", "আপলোড করা ভিডিও প্রস্তুত হচ্ছে…", 5)
 			if err := copyFile(job.Source, src); err != nil {
 				fail("ভিডিও ফাইল পড়া যায়নি")
 				return
 			}
-		} else {
-			if err := downloadSource(ctx, &job, src); err != nil {
+		}
+		d, ha := probeVideo(src)
+		dur = d
+		ms = fileSource(src, d, ha)
+	} else if job.LiveMinutes > 0 {
+		if _, err := os.Stat(src); err != nil {
+			if err := recordLive(ctx, &job, src); err != nil {
 				if cancelled() {
 					return
 				}
@@ -720,14 +759,50 @@ func processJob(job Job) {
 				return
 			}
 		}
+		d, ha := probeVideo(src)
+		dur = d
+		ms = fileSource(src, d, ha)
+	} else if _, err := os.Stat(src); err == nil {
+		// resumed job with an already-downloaded source
+		d, ha := probeVideo(src)
+		dur = d
+		ms = fileSource(src, d, ha)
+	} else {
+		setJobProgress(job.ID, "analyzing", "ভিডিওর তথ্য নেওয়া হচ্ছে…", 3)
+		info, ferr := fetchStreamInfo(ctx, job.Source)
+		if ferr == nil && info.Duration <= 0 && !info.IsLive {
+			if d, ha := probeStreamDuration(info); d > 0 {
+				info.Duration = d
+				info.HasAudio = ha
+			}
+		}
+		if ferr == nil && !info.IsLive && info.Duration > 0 {
+			sInfo = info
+			dur = info.Duration
+			chapters = info.Chapters
+			if job.Title == "" && info.Title != "" {
+				job.Title = info.Title
+				storeMu.Lock()
+				if j := findJob(job.ID); j != nil {
+					j.Title = info.Title
+					saveStoreLocked()
+				}
+				storeMu.Unlock()
+			}
+			if ams := info.analysisSource(); ams != nil {
+				ms = ams
+				streamMode = true
+			}
+		}
+		if ms == nil {
+			if !downloadToFile() {
+				return
+			}
+		}
 	}
 	if cancelled() {
 		return
 	}
-
-	// 2) probe + analysis
-	setJobProgress(job.ID, "analyzing", "ভিডিও বিশ্লেষণ হচ্ছে (সিন + সংলাপ খোঁজা হচ্ছে)…", 10)
-	dur, hasAudio := probeVideo(src)
 	if dur <= 0 {
 		fail("ভিডিও পড়া যায়নি — ফাইল/লিংক ঠিক আছে কিনা দেখুন")
 		return
@@ -735,24 +810,38 @@ func processJob(job Job) {
 	if job.Title == "" {
 		job.Title = "ভিডিও"
 	}
-	scenes := sceneCuts(ctx, src, dur, func(p float64) {
-		setJobProgress(job.ID, "analyzing", "সিন বিশ্লেষণ হচ্ছে…", 10+p*0.25)
+
+	// 2) one-pass analysis: scene cuts + dialogue/speech energy
+	analyzeLabel := "ভিডিও বিশ্লেষণ হচ্ছে (সিন + সংলাপ খোঁজা হচ্ছে)…"
+	if streamMode {
+		analyzeLabel = "সরাসরি স্ট্রিম থেকে AI বিশ্লেষণ হচ্ছে (ডাউনলোড ছাড়াই)…"
+	}
+	setJobProgress(job.ID, "analyzing", analyzeLabel, 8)
+	scenes, energyDB, speechDB, anErr := analyzeMedia(ctx, ms, dur, jobDir, func(p float64) {
+		setJobProgress(job.ID, "analyzing", analyzeLabel, 8+p*0.42)
 	})
 	if cancelled() {
 		return
 	}
-	var energyDB []float64
-	if hasAudio {
-		energyDB = audioEnergyDB(ctx, src, dur, func(p float64) {
-			setJobProgress(job.ID, "analyzing", "সংলাপ ও অডিও বিশ্লেষণ হচ্ছে…", 35+p*0.25)
+	if streamMode && (anErr != nil || (len(scenes) == 0 && energyAllFlat(energyDB))) {
+		// streaming analysis failed — fall back to download + local analysis
+		setJobProgress(job.ID, "downloading", "সরাসরি স্ট্রিমে সমস্যা — ডাউনলোড করে করা হচ্ছে…", 12)
+		if !downloadToFile() {
+			return
+		}
+		if dur <= 0 {
+			fail("ভিডিও পড়া যায়নি — ফাইল/লিংক ঠিক আছে কিনা দেখুন")
+			return
+		}
+		scenes, energyDB, speechDB, anErr = analyzeMedia(ctx, ms, dur, jobDir, func(p float64) {
+			setJobProgress(job.ID, "analyzing", "ভিডিও বিশ্লেষণ হচ্ছে (সিন + সংলাপ খোঁজা হচ্ছে)…", 15+p*0.4)
 		})
-	} else {
-		energyDB = make([]float64, int(dur)+1)
-		for i := range energyDB {
-			energyDB[i] = -40
+		if cancelled() {
+			return
 		}
 	}
-	if cancelled() {
+	if anErr != nil {
+		fail("বিশ্লেষণ ব্যর্থ: " + anErr.Error())
 		return
 	}
 	// downsampled energy for UI timeline
@@ -788,9 +877,16 @@ func processJob(job Job) {
 	setJobProgress(job.ID, "analyzing", "AI সেরা হাইলাইট বেছে নিচ্ছে…", 62)
 	var segments []segment
 	if job.Mode == "story" {
-		segments = pickStorySegments(energyDB, scenes, dur, job.StoryMins)
+		job.StoryMins = resolveStoryMins(dur, job.StoryMins)
+		storeMu.Lock()
+		if j := findJob(job.ID); j != nil {
+			j.StoryMins = job.StoryMins
+			saveStoreLocked()
+		}
+		storeMu.Unlock()
+		segments = pickStorySegments(energyDB, speechDB, scenes, dur, job.StoryMins, chapters)
 	} else {
-		segments = pickReelSegments(energyDB, scenes, dur, job.ReelLen, job.ReelCount)
+		segments = pickReelSegments(energyDB, speechDB, scenes, dur, job.ReelLen, job.ReelCount)
 	}
 	if len(segments) == 0 {
 		fail("হাইলাইট খুঁজে পাওয়া যায়নি — আরেকটি ভিডিও দিয়ে চেষ্টা করুন")
@@ -818,46 +914,111 @@ func processJob(job Job) {
 		saveStoreLocked()
 	}
 	storeMu.Unlock()
-	var outputs []Output
-	if job.Mode == "story" {
-		setJobProgress(job.ID, "rendering", fmt.Sprintf("স্টোরি সামারি বানানো হচ্ছে (%dটি মূল অংশ)…", len(segments)), 65)
-		out, err := renderStory(ctx, &job, src, segments, outDir, cues, func(p float64) {
-			setJobProgress(job.ID, "rendering", "স্টোরি সামারি রেন্ডার হচ্ছে…", 65+p*0.33)
-		})
-		if err != nil {
-			if cancelled() {
-				return
+
+	// 4) render — stream mode renders segments straight from the
+	// high-quality stream; on failure it refreshes stream URLs once,
+	// then falls back to downloading the source and rendering locally.
+	var err error
+	renderAll := func(rms *mediaSource) ([]Output, error) {
+		var outs []Output
+		if job.Mode == "story" {
+			setJobProgress(job.ID, "rendering", fmt.Sprintf("স্টোরি সামারি বানানো হচ্ছে (%dটি মূল অংশ)…", len(segments)), 65)
+			out, err := renderStory(ctx, &job, rms, segments, outDir, cues, func(p float64) {
+				setJobProgress(job.ID, "rendering", "স্টোরি সামারি রেন্ডার হচ্ছে…", 65+p*0.33)
+			})
+			if err != nil {
+				return nil, err
 			}
-			fail("রেন্ডার ব্যর্থ: " + err.Error())
-			return
+			outs = append(outs, out)
+			reelSegs := pickReelSegments(energyDB, speechDB, scenes, dur, job.ReelLen, 4)
+			for i, seg := range reelSegs {
+				if cancelled() {
+					return outs, fmt.Errorf("বাতিল করা হয়েছে")
+				}
+				setJobProgress(job.ID, "rendering", fmt.Sprintf("বোনাস রিলস %d/%d রেন্ডার হচ্ছে…", i+1, len(reelSegs)), 98)
+				o, err := renderOneOutput(ctx, &job, rms, seg, outDir, cues, i+2, fmt.Sprintf("রিলস %d", i+1))
+				if err == nil {
+					outs = append(outs, o)
+				}
+			}
+			return outs, nil
 		}
-		outputs = append(outputs, out)
-		// also produce the top 4 moments as reels for agency users
-		reelSegs := pickReelSegments(energyDB, scenes, dur, job.ReelLen, 4)
-		for i, seg := range reelSegs {
-			if cancelled() {
-				return
+		// reels: render in parallel (2 at a time unless Eco)
+		workers := 2
+		if job.Eco {
+			workers = 1
+		}
+		sem := make(chan struct{}, workers)
+		results := make([]*Output, len(segments))
+		doneCount := 0
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		for i, seg := range segments {
+			wg.Add(1)
+			go func(i int, seg segment) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				if cancelled() {
+					return
+				}
+				o, err := renderOneOutput(ctx, &job, rms, seg, outDir, cues, i+1, fmt.Sprintf("রিলস %d", i+1))
+				mu.Lock()
+				doneCount++
+				setJobProgress(job.ID, "rendering", fmt.Sprintf("রিলস রেন্ডার হচ্ছে (%d/%d)…", doneCount, len(segments)), 65+float64(doneCount)/float64(len(segments))*33)
+				mu.Unlock()
+				if err != nil {
+					log.Printf("job %d reel %d render failed: %v", job.ID, i+1, err)
+					return
+				}
+				results[i] = &o
+			}(i, seg)
+		}
+		wg.Wait()
+		for _, r := range results {
+			if r != nil {
+				outs = append(outs, *r)
 			}
-			setJobProgress(job.ID, "rendering", fmt.Sprintf("বোনাস রিলস %d/%d রেন্ডার হচ্ছে…", i+1, len(reelSegs)), 98)
-			o, err := renderOneOutput(ctx, &job, src, seg, outDir, cues, i+2, fmt.Sprintf("রিলস %d", i+1))
-			if err == nil {
-				outputs = append(outputs, o)
+		}
+		if len(outs) == 0 {
+			return nil, fmt.Errorf("সব রিলস রেন্ডার ব্যর্থ")
+		}
+		return outs, nil
+	}
+
+	var outputs []Output
+	if streamMode && sInfo != nil {
+		rms := sInfo.renderSource(job.Quality)
+		if rms != nil {
+			setJobProgress(job.ID, "rendering", "সরাসরি স্ট্রিম থেকে ফুল কোয়ালিটিতে রেন্ডার হচ্ছে…", 63)
+			outputs, err = renderAll(rms)
+			if err != nil && !cancelled() {
+				// stream URLs may have expired — refresh once and retry
+				if info2, ferr := fetchStreamInfo(ctx, job.Source); ferr == nil {
+					sInfo = info2
+					if rms2 := info2.renderSource(job.Quality); rms2 != nil {
+						outputs, err = renderAll(rms2)
+					}
+				}
+			}
+		} else {
+			err = fmt.Errorf("রেন্ডার স্ট্রিম পাওয়া যায়নি")
+		}
+		if err != nil && !cancelled() {
+			setJobProgress(job.ID, "downloading", "স্ট্রিম রেন্ডারে সমস্যা — ডাউনলোড করে রেন্ডার করা হচ্ছে…", 63)
+			if downloadToFile() {
+				outputs, err = renderAll(ms)
 			}
 		}
 	} else {
-		for i, seg := range segments {
-			if cancelled() {
-				return
-			}
-			base := 65 + float64(i)/float64(len(segments))*33
-			setJobProgress(job.ID, "rendering", fmt.Sprintf("রিলস %d/%d রেন্ডার হচ্ছে…", i+1, len(segments)), base)
-			o, err := renderOneOutput(ctx, &job, src, seg, outDir, cues, i+1, fmt.Sprintf("রিলস %d", i+1))
-			if err != nil {
-				log.Printf("job %d reel %d render failed: %v", job.ID, i+1, err)
-				continue
-			}
-			outputs = append(outputs, o)
-		}
+		outputs, err = renderAll(ms)
+	}
+	if cancelled() {
+		return
+	}
+	if err != nil {
+		fail("রেন্ডার ব্যর্থ: " + err.Error())
+		return
 	}
 	if len(outputs) == 0 {
 		fail("রেন্ডার ব্যর্থ হয়েছে — আবার চেষ্টা করুন")
@@ -1126,156 +1287,15 @@ func runFFmpegProgress(ctx context.Context, dur float64, args []string, onProgre
 	return errBuf.String(), err
 }
 
-func sceneCuts(ctx context.Context, src string, dur float64, onProgress func(float64)) []float64 {
-	// fps=2 + tiny scale keeps 3-hour movies fast; timestamps stay on the real timeline.
-	// Collect every frame's scene score, then pick cuts with an adaptive threshold
-	// so both hard cuts and softer drama transitions are found.
-	args := []string{"-i", src, "-vf", "fps=2,scale=320:-2,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=-", "-f", "null", "-"}
-	cmd := exec.CommandContext(ctx, ffmpegPath, append([]string{"-progress", "pipe:2", "-nostats"}, args...)...)
-	hideWindow(cmd)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil
-	}
-	var errBuf strings.Builder
-	cmd.Stderr = &errBuf
-	if err := cmd.Start(); err != nil {
-		return nil
-	}
-	type scored struct {
-		t     float64
-		score float64
-	}
-	var all []scored
-	var curT float64
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
-		if strings.HasPrefix(line, "frame:") {
-			if m := regexp.MustCompile(`pts_time:([0-9.]+)`).FindStringSubmatch(line); m != nil {
-				curT, _ = strconv.ParseFloat(m[1], 64)
-			}
-		} else if strings.HasPrefix(line, "lavfi.scene_score=") {
-			if v, err := strconv.ParseFloat(strings.TrimPrefix(line, "lavfi.scene_score="), 64); err == nil {
-				all = append(all, scored{curT, v})
-			}
-			if onProgress != nil && dur > 0 && len(all)%60 == 0 {
-				onProgress(math.Min(100, curT/dur*100))
-			}
+// energyAllFlat reports whether an energy track carries no signal at all
+// (used to detect a failed streaming analysis).
+func energyAllFlat(db []float64) bool {
+	for _, v := range db {
+		if v > -65 {
+			return false
 		}
 	}
-	_ = cmd.Wait()
-	if len(all) == 0 {
-		return nil
-	}
-	// adaptive threshold: mean + 3*std, clamped to [0.18, 0.5]
-	var mean, sq float64
-	for _, s := range all {
-		mean += s.score
-	}
-	mean /= float64(len(all))
-	for _, s := range all {
-		sq += (s.score - mean) * (s.score - mean)
-	}
-	std := math.Sqrt(sq / float64(len(all)))
-	thr := mean + 3*std
-	if thr < 0.12 {
-		thr = 0.12
-	}
-	if thr > 0.5 {
-		thr = 0.5
-	}
-	var cuts []float64
-	for i, s := range all {
-		if s.score < thr || s.t < 0.5 || s.t > dur-1 {
-			continue
-		}
-		// local maximum within ±1 frame
-		if i > 0 && all[i-1].score > s.score {
-			continue
-		}
-		if i+1 < len(all) && all[i+1].score > s.score {
-			continue
-		}
-		if len(cuts) > 0 && s.t-cuts[len(cuts)-1] < 1.0 {
-			continue
-		}
-		cuts = append(cuts, s.t)
-	}
-	sort.Float64s(cuts)
-	return cuts
-}
-
-func audioEnergyDB(ctx context.Context, src string, dur float64, onProgress func(float64)) []float64 {
-	// asetnsamples forces exactly 1-second frames so astats reset=1 yields a
-	// true per-second RMS; values are additionally bucketed by pts_time.
-	args := []string{"-i", src, "-vn", "-af", "aresample=8000,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-", "-f", "null", "-"}
-	cmd := exec.CommandContext(ctx, ffmpegPath, append([]string{"-progress", "pipe:2", "-nostats"}, args...)...)
-	hideWindow(cmd)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil
-	}
-	var errBuf strings.Builder
-	cmd.Stderr = &errBuf
-	if err := cmd.Start(); err != nil {
-		return nil
-	}
-	nSecs := int(dur) + 2
-	sumLin := make([]float64, nSecs)
-	count := make([]int, nSecs)
-	var curT float64
-	seen := 0
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
-		if strings.HasPrefix(line, "frame:") {
-			if m := regexp.MustCompile(`pts_time:([0-9.]+)`).FindStringSubmatch(line); m != nil {
-				curT, _ = strconv.ParseFloat(m[1], 64)
-			}
-		} else if strings.HasPrefix(line, "lavfi.astats.Overall.RMS_level=") {
-			v := strings.TrimPrefix(line, "lavfi.astats.Overall.RMS_level=")
-			db := -70.0
-			if v != "-inf" && v != "inf" {
-				if f, err := strconv.ParseFloat(v, 64); err == nil {
-					db = f
-				}
-			}
-			sec := int(curT)
-			if sec >= 0 && sec < nSecs {
-				sumLin[sec] += math.Pow(10, db/10) // power-domain average
-				count[sec]++
-				seen++
-			}
-			if onProgress != nil && dur > 0 && seen%30 == 0 {
-				onProgress(math.Min(100, curT/dur*100))
-			}
-		}
-	}
-	_ = cmd.Wait()
-	vals := make([]float64, nSecs)
-	last := -70.0
-	for i := 0; i < nSecs; i++ {
-		if count[i] > 0 {
-			p := sumLin[i] / float64(count[i])
-			if p <= 0 {
-				vals[i] = -70
-			} else {
-				vals[i] = 10 * math.Log10(p)
-			}
-			last = vals[i]
-		} else {
-			vals[i] = last
-		}
-	}
-	if seen == 0 {
-		for i := range vals {
-			vals[i] = -40
-		}
-	}
-	return vals
+	return true
 }
 
 func downsampleEnergy(db []float64, maxPoints int) []float64 {
@@ -1320,6 +1340,25 @@ type segment struct {
 // energyNorm returns the 90th-percentile per-second linear energy, used to
 // normalize scores so loud dialogue stands out against quiet parts of the
 // same video regardless of overall recording level.
+func energyNormP(db []float64, p float64) float64 {
+	if len(db) == 0 {
+		return 1
+	}
+	lin := make([]float64, len(db))
+	for i, v := range db {
+		lin[i] = math.Pow(10, v/20)
+	}
+	sort.Float64s(lin)
+	n := lin[int(float64(len(lin))*p)]
+	if n <= 0 {
+		n = lin[len(lin)-1]
+	}
+	if n <= 0 {
+		n = 1
+	}
+	return n
+}
+
 func energyNorm(db []float64) float64 {
 	if len(db) == 0 {
 		return 1
@@ -1340,8 +1379,9 @@ func energyNorm(db []float64) float64 {
 }
 
 // windowScore scores [start, start+len) using dialogue energy + scene activity.
-// Dialogue = sustained moderate loudness (speech), not silence and not just noise peaks.
-func windowScore(db []float64, scenes []float64, start, length, norm float64) float64 {
+// Dialogue is detected primarily in the speech band (300–3400 Hz) so music and
+// noise peaks do not outrank real conversation; broadband energy supports it.
+func windowScore(db, speech []float64, scenes []float64, start, length, norm, speechNorm float64) float64 {
 	s := int(start)
 	e := int(start + length)
 	if s < 0 {
@@ -1354,6 +1394,8 @@ func windowScore(db []float64, scenes []float64, start, length, norm float64) fl
 		return 0
 	}
 	var sumLin, peak, dialogueSecs, silentSecs, sumSq float64
+	var speechSum, speechDialogueSecs, speechSq float64
+	hasSpeech := len(speech) >= e && speechNorm > 0
 	for i := s; i < e; i++ {
 		lin := math.Pow(10, db[i]/20)
 		sumLin += lin
@@ -1361,11 +1403,22 @@ func windowScore(db []float64, scenes []float64, start, length, norm float64) fl
 		if lin > peak {
 			peak = lin
 		}
-		if db[i] >= -42 && db[i] <= -8 {
+		if db[i] >= -48 && db[i] <= -8 {
 			dialogueSecs++
 		}
 		if db[i] < -50 {
 			silentSecs++
+		}
+		if hasSpeech {
+			sl := math.Pow(10, speech[i]/20)
+			speechSum += sl
+			speechSq += sl * sl
+			// talking = the speech band carries a good share of the total
+			// energy (voice-like spectrum), even when the dialogue is quiet;
+			// bass-heavy music fails this test.
+			if speech[i] >= db[i]-6 && sl >= 0.12*speechNorm && db[i] > -55 {
+				speechDialogueSecs++
+			}
 		}
 	}
 	n := float64(e - s)
@@ -1374,7 +1427,7 @@ func windowScore(db []float64, scenes []float64, start, length, norm float64) fl
 	if variance < 0 {
 		variance = 0
 	}
-	dynamics := math.Min(1, math.Sqrt(variance)/norm) // speech has ups and downs
+	dynamics := math.Min(1, math.Sqrt(variance)/norm)
 	dialogueRatio := dialogueSecs / n
 	silenceRatio := silentSecs / n
 	sceneCount := 0
@@ -1384,7 +1437,21 @@ func windowScore(db []float64, scenes []float64, start, length, norm float64) fl
 		}
 	}
 	sceneScore := math.Min(1, float64(sceneCount)/6)
-	score := (mean/norm)*1.7 + (peak/norm)*0.35 + dialogueRatio*0.5 + dynamics*0.3 + sceneScore*0.3 - silenceRatio*0.35
+	score := math.Min(mean/norm, 1.2)*1.2 + math.Min(peak/norm, 1.5)*0.25 + dialogueRatio*0.4 + dynamics*0.25 + sceneScore*0.3 - silenceRatio*0.35
+	if hasSpeech {
+		speechMean := speechSum / n
+		speechVar := speechSq/n - speechMean*speechMean
+		if speechVar < 0 {
+			speechVar = 0
+		}
+		speechDynamics := math.Min(1, math.Sqrt(speechVar)/speechNorm)
+		speechDialogueRatio := speechDialogueSecs / n
+		score += (speechMean/speechNorm)*1.4 + speechDialogueRatio*0.7 + speechDynamics*0.2
+		// windows with almost no speech are not dialogue highlights
+		if speechDialogueRatio < 0.15 {
+			score *= 0.35
+		}
+	}
 	if silenceRatio > 0.4 {
 		score *= 0.4
 	}
@@ -1410,8 +1477,28 @@ func snapToScene(scenes []float64, start float64) float64 {
 	return best
 }
 
-func pickReelSegments(db []float64, scenes []float64, dur float64, reelLen, count int) []segment {
+// snapEndToScene nudges a segment end to a nearby scene cut so dialogue
+// is not cut mid-scene when a clean boundary is close.
+func snapEndToScene(scenes []float64, end, dur float64) float64 {
+	best := end
+	bestDist := 3.5
+	for _, c := range scenes {
+		if c >= end-2 && c <= end+3.5 {
+			if d := math.Abs(c - end); d < bestDist {
+				bestDist = d
+				best = c
+			}
+		}
+	}
+	if best > dur {
+		best = dur
+	}
+	return best
+}
+
+func pickReelSegments(db, speech []float64, scenes []float64, dur float64, reelLen, count int) []segment {
 	norm := energyNorm(db)
+	speechNorm := energyNormP(speech, 0.75)
 	length := float64(reelLen)
 	if dur < length {
 		length = dur
@@ -1426,16 +1513,22 @@ func pickReelSegments(db []float64, scenes []float64, dur float64, reelLen, coun
 	var cands []cand
 	step := 5.0
 	for s := 0.0; s+length <= dur+0.5; s += step {
-		cands = append(cands, cand{s, windowScore(db, scenes, s, length, norm)})
+		cands = append(cands, cand{s, windowScore(db, speech, scenes, s, length, norm, speechNorm)})
 	}
 	if len(cands) == 0 {
 		return []segment{{Start: 0, End: dur, Score: 1}}
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
+	// quality floor: never pad the list with silence/music windows just to
+	// reach the requested count — fewer good reels beat more bad ones.
+	floor := 0.22 * cands[0].score
 	var picked []segment
 	for _, c := range cands {
 		if len(picked) >= count {
 			break
+		}
+		if len(picked) > 0 && c.score < floor {
+			continue
 		}
 		overlap := false
 		for _, p := range picked {
@@ -1448,48 +1541,109 @@ func pickReelSegments(db []float64, scenes []float64, dur float64, reelLen, coun
 			continue
 		}
 		st := snapToScene(scenes, c.start)
-		picked = append(picked, segment{Start: st, End: st + length, Score: c.score})
+		picked = append(picked, segment{Start: st, End: snapEndToScene(scenes, st+length, dur), Score: c.score})
 	}
 	sort.Slice(picked, func(i, j int) bool { return picked[i].Start < picked[j].Start })
 	return picked
 }
 
-// pickStorySegments: divide the whole timeline (even a 3-hour movie) into equal
-// chapters and take the best dialogue scene from each — main story points in order.
-func pickStorySegments(db []float64, scenes []float64, dur float64, storyMins int) []segment {
+// pickStorySegments takes the best dialogue scene from each chapter of the
+// timeline so the main story points stay in order. Real chapters (from the
+// platform) are used when available; otherwise the timeline is split into
+// equal chapters. Works for 3-hour movies with 30–45 minute summaries.
+func pickStorySegments(db, speech []float64, scenes []float64, dur float64, storyMins int, chapters []chapterRange) []segment {
 	norm := energyNorm(db)
+	speechNorm := energyNormP(speech, 0.75)
 	target := float64(storyMins * 60)
 	if target >= dur {
 		return []segment{{Start: 0, End: dur, Score: 1}}
 	}
-	segLen := 45.0
-	parts := int(math.Round(target / segLen))
-	if parts < 4 {
-		parts = 4
+	type part struct{ start, end, segLen float64 }
+	var parts []part
+	// chapter-aware parts when chapters cover most of the timeline
+	validChapters := 0
+	covered := 0.0
+	for _, ch := range chapters {
+		if ch.End > ch.Start && ch.Start >= 0 && ch.End <= dur+2 {
+			validChapters++
+			covered += ch.End - ch.Start
+		}
 	}
-	if parts > 40 {
-		parts = 40
+	if validChapters >= 4 && covered >= dur*0.8 {
+		// proportional share per chapter, min 15s, scaled to target
+		var shares []float64
+		sum := 0.0
+		for _, ch := range chapters {
+			if ch.End <= ch.Start || ch.Start < 0 || ch.End > dur+2 {
+				continue
+			}
+			share := target * (ch.End - ch.Start) / dur
+			if share < 15 {
+				share = 15
+			}
+			if share > ch.End-ch.Start {
+				share = ch.End - ch.Start
+			}
+			shares = append(shares, share)
+			sum += share
+		}
+		scale := 1.0
+		if sum > 0 {
+			scale = target / sum
+		}
+		k := 0
+		for _, ch := range chapters {
+			if ch.End <= ch.Start || ch.Start < 0 || ch.End > dur+2 {
+				continue
+			}
+			segLen := shares[k] * scale
+			k++
+			if segLen > ch.End-ch.Start {
+				segLen = ch.End - ch.Start
+			}
+			if segLen < 10 {
+				continue
+			}
+			parts = append(parts, part{ch.Start, ch.End, segLen})
+		}
 	}
-	segLen = target / float64(parts)
-	partDur := dur / float64(parts)
+	if len(parts) == 0 {
+		n := int(math.Round(target / 60))
+		if n < 4 {
+			n = 4
+		}
+		if n > 60 {
+			n = 60
+		}
+		segLen := target / float64(n)
+		partDur := dur / float64(n)
+		for i := 0; i < n; i++ {
+			parts = append(parts, part{float64(i) * partDur, float64(i+1) * partDur, segLen})
+		}
+	}
 	var segs []segment
-	for i := 0; i < parts; i++ {
-		partStart := float64(i) * partDur
-		partEnd := partStart + partDur
-		bestStart := partStart
+	for _, p := range parts {
+		bestStart := p.start
 		bestScore := -1.0
-		for s := partStart; s+segLen <= partEnd+1; s += 5 {
-			sc := windowScore(db, scenes, s, segLen, norm)
+		for s := p.start; s+p.segLen <= p.end+1; s += 5 {
+			sc := windowScore(db, speech, scenes, s, p.segLen, norm, speechNorm)
 			if sc > bestScore {
 				bestScore = sc
 				bestStart = s
 			}
 		}
 		st := snapToScene(scenes, bestStart)
-		if st+segLen > dur {
-			st = dur - segLen
+		if st < p.start {
+			st = p.start
 		}
-		segs = append(segs, segment{Start: st, End: st + segLen, Score: bestScore})
+		end := snapEndToScene(scenes, st+p.segLen, dur)
+		if end > dur {
+			end = dur
+		}
+		if end-st < 8 {
+			continue
+		}
+		segs = append(segs, segment{Start: st, End: end, Score: bestScore})
 	}
 	return segs
 }
@@ -1556,16 +1710,16 @@ func logoOverlayXY(pos string) (string, string) {
 	}
 }
 
-func renderSegment(ctx context.Context, job *Job, src string, start, length float64, outPath string, cues []Cue, onProgress func(float64)) error {
+func renderSegment(ctx context.Context, job *Job, ms *mediaSource, start, length float64, outPath string, cues []Cue, onProgress func(float64)) error {
 	W, H := dimsFor(job.Aspect, job.Quality)
-	_, hasAudio := probeVideo(src)
+	hasAudio := ms.hasAudio
 	speed := job.Speed
 	if speed < 0.5 || speed > 2 {
 		speed = 1
 	}
 	outLen := length / speed
-	args := []string{"-y", "-ss", strconv.FormatFloat(start, 'f', 2, 64), "-t", strconv.FormatFloat(length, 'f', 2, 64), "-i", src}
-	inputIdx := 1
+	inArgs, vIdx, aIdx, inputIdx := ms.inputArgs(start, length)
+	args := append([]string{"-y"}, inArgs...)
 	musicIdx, logoIdx := -1, -1
 	if job.MusicFile != "" {
 		if _, err := os.Stat(job.MusicFile); err == nil {
@@ -1652,9 +1806,9 @@ func renderSegment(ctx context.Context, job *Job, src string, start, length floa
 		cropXExpr = "iw-ow"
 	}
 	if job.Fit == "blurpad" {
-		fmt.Fprintf(&vf, "[0:v]split=2[bgs][fgs];[bgs]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,gblur=sigma=40[bg];[fgs]scale=%d:%d:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p[v0]", W, H, W, H, W, H)
+		fmt.Fprintf(&vf, "[%d:v]split=2[bgs][fgs];[bgs]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,gblur=sigma=40[bg];[fgs]scale=%d:%d:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p[v0]", vIdx, W, H, W, H, W, H)
 	} else {
-		fmt.Fprintf(&vf, "[0:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:%s:0,fps=30,format=yuv420p[v0]", W, H, W, H, cropXExpr)
+		fmt.Fprintf(&vf, "[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:%s:0,fps=30,format=yuv420p[v0]", vIdx, W, H, W, H, cropXExpr)
 	}
 	cur := "v0"
 	step := 1
@@ -1735,11 +1889,11 @@ func renderSegment(ctx context.Context, job *Job, src string, start, length floa
 	}
 	switch {
 	case hasAudio && musicIdx >= 0 && job.KeepAudio:
-		fmt.Fprintf(&vf, "[0:a]aresample=48000%s,volume=1.0[a0];[%d:a]atrim=0:%.2f,asetpts=PTS-STARTPTS,aresample=48000,volume=%.2f,afade=t=in:st=0:d=1,afade=t=out:st=%.2f:d=2[a1];[a0][a1]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[aout]", tempo, musicIdx, outLen, job.MusicVol, fadeOutStart)
+		fmt.Fprintf(&vf, "[%d:a]aresample=48000%s,volume=1.0[a0];[%d:a]atrim=0:%.2f,asetpts=PTS-STARTPTS,aresample=48000,volume=%.2f,afade=t=in:st=0:d=1,afade=t=out:st=%.2f:d=2[a1];[a0][a1]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[aout]", aIdx, tempo, musicIdx, outLen, job.MusicVol, fadeOutStart)
 	case musicIdx >= 0:
 		fmt.Fprintf(&vf, "[%d:a]atrim=0:%.2f,asetpts=PTS-STARTPTS,aresample=48000,volume=%.2f,afade=t=in:st=0:d=1,afade=t=out:st=%.2f:d=2,loudnorm=I=-16:TP=-1.5:LRA=11[aout]", musicIdx, outLen, math.Max(job.MusicVol, 0.6), fadeOutStart)
 	case hasAudio:
-		fmt.Fprintf(&vf, "[0:a]aresample=48000%s,loudnorm=I=-16:TP=-1.5:LRA=11[aout]", tempo)
+		fmt.Fprintf(&vf, "[%d:a]aresample=48000%s,loudnorm=I=-16:TP=-1.5:LRA=11[aout]", aIdx, tempo)
 	default:
 		fmt.Fprintf(&vf, "[%d:a]atrim=0:%.2f[aout]", inputIdx-1, outLen)
 	}
@@ -1780,10 +1934,10 @@ func makeThumb(videoPath, thumbPath string) {
 	_ = cmd.Run()
 }
 
-func renderOneOutput(ctx context.Context, job *Job, src string, seg segment, outDir string, cues []Cue, num int, label string) (Output, error) {
+func renderOneOutput(ctx context.Context, job *Job, ms *mediaSource, seg segment, outDir string, cues []Cue, num int, label string) (Output, error) {
 	outPath := filepath.Join(outDir, fmt.Sprintf("reel-%d.mp4", num))
 	thumbPath := filepath.Join(outDir, fmt.Sprintf("reel-%d.jpg", num))
-	err := renderSegment(ctx, job, src, seg.Start, seg.End-seg.Start, outPath, cues, nil)
+	err := renderSegment(ctx, job, ms, seg.Start, seg.End-seg.Start, outPath, cues, nil)
 	if err != nil {
 		return Output{}, err
 	}
@@ -1794,22 +1948,42 @@ func renderOneOutput(ctx context.Context, job *Job, src string, seg segment, out
 	return Output{File: outPath, Thumb: thumbPath, Start: seg.Start, End: seg.End, Score: seg.Score, Label: label}, nil
 }
 
-func renderStory(ctx context.Context, job *Job, src string, segs []segment, outDir string, cues []Cue, onProgress func(float64)) (Output, error) {
+func renderStory(ctx context.Context, job *Job, ms *mediaSource, segs []segment, outDir string, cues []Cue, onProgress func(float64)) (Output, error) {
 	tmpDir := filepath.Join(jobsDir, strconv.Itoa(job.ID), "storytmp")
 	_ = os.MkdirAll(tmpDir, 0o755)
-	var listLines []string
+	// render parts in parallel (2 at a time unless Eco), keep order for concat
+	workers := 2
+	if job.Eco {
+		workers = 1
+	}
+	sem := make(chan struct{}, workers)
+	errs := make([]error, len(segs))
+	doneCount := 0
+	var mu sync.Mutex
+	var wg sync.WaitGroup
 	for i, seg := range segs {
-		segPath := filepath.Join(tmpDir, fmt.Sprintf("seg-%03d.mp4", i))
-		base := float64(i) / float64(len(segs)) * 90
-		span := 90 / float64(len(segs))
-		err := renderSegment(ctx, job, src, seg.Start, seg.End-seg.Start, segPath, cues, func(p float64) {
+		wg.Add(1)
+		go func(i int, seg segment) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			segPath := filepath.Join(tmpDir, fmt.Sprintf("seg-%03d.mp4", i))
+			errs[i] = renderSegment(ctx, job, ms, seg.Start, seg.End-seg.Start, segPath, cues, nil)
+			mu.Lock()
+			doneCount++
 			if onProgress != nil {
-				onProgress(base + p/100*span)
+				onProgress(float64(doneCount) / float64(len(segs)) * 90)
 			}
-		})
-		if err != nil {
-			return Output{}, fmt.Errorf("অংশ %d রেন্ডার ব্যর্থ: %w", i+1, err)
+			mu.Unlock()
+		}(i, seg)
+	}
+	wg.Wait()
+	var listLines []string
+	for i := range segs {
+		if errs[i] != nil {
+			return Output{}, fmt.Errorf("অংশ %d রেন্ডার ব্যর্থ: %w", i+1, errs[i])
 		}
+		segPath := filepath.Join(tmpDir, fmt.Sprintf("seg-%03d.mp4", i))
 		abs, _ := filepath.Abs(segPath)
 		listLines = append(listLines, fmt.Sprintf("file '%s'", strings.ReplaceAll(abs, "'", "'\\''")))
 	}
