@@ -4,8 +4,8 @@ import "testing"
 
 func TestResolveStoryMins(t *testing.T) {
 	cases := []struct {
-		dur float64
-		req int
+		dur  float64
+		req  int
 		want int
 	}{
 		{1800, 0, 5}, {3600, 0, 8}, {5400, 0, 12}, {7200, 0, 18},
@@ -32,8 +32,8 @@ func TestFormatPicking(t *testing.T) {
 		{URL: "https://x/sb", Height: 90, VCodec: "none", ACodec: "none", Protocol: "mhtml"},
 	}}
 	av, aa := info.analysisFormats()
-	if av != "https://x/c360" || aa != "" {
-		t.Errorf("analysisFormats = %q,%q want c360 combined", av, aa)
+	if av != "https://x/v360" || aa != "https://x/am4a" {
+		t.Errorf("analysisFormats = %q,%q want smallest pair v360+am4a", av, aa)
 	}
 	rv, ra := info.renderFormats(1080)
 	if rv != "https://x/v1080avc" || ra != "https://x/am4a" {
@@ -297,11 +297,21 @@ func TestAnalysisFormatsAltPrefersPair(t *testing.T) {
 		{URL: "https://x/a140", ACodec: "mp4a", VCodec: "none", ABR: 128, Protocol: "https"},
 	}}
 	v, a := info.analysisFormats()
-	if v != "https://x/combined18" || a != "" {
-		t.Errorf("primary should pick combined, got %q %q", v, a)
-	}
-	v, a = info.analysisFormatsAlt(true)
 	if v != "https://x/v134" || a != "https://x/a140" {
-		t.Errorf("alt should pick pair, got %q %q", v, a)
+		t.Errorf("primary should pick pair (fewest bytes), got %q %q", v, a)
+	}
+	v, a = info.analysisFormatsAlt(false)
+	if v != "https://x/combined18" || a != "" {
+		t.Errorf("alt should pick combined, got %q %q", v, a)
+	}
+}
+
+func TestAnalysisFormatsCombinedOnly(t *testing.T) {
+	info := &streamInfo{Formats: []ytFormat{
+		{URL: "https://x/manifest.mpd", Protocol: "http"}, // generic: codecs unknown
+	}}
+	v, a := info.analysisFormats()
+	if v != "https://x/manifest.mpd" || a != "" {
+		t.Errorf("combined-only should still yield a source, got %q %q", v, a)
 	}
 }

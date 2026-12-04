@@ -649,10 +649,22 @@ func setJobProgress(id int, status, stage string, progress float64) {
 	saveStoreLocked()
 }
 
+// renderSem caps concurrent x264 encodes across all jobs (CPU-bound).
+var renderSem = make(chan struct{}, 3)
+
+// runningJobs counts in-flight processJob goroutines (guarded by storeMu).
+var runningJobs int
+
+const maxConcurrentJobs = 3
+
 func workerLoop() {
 	for {
-		time.Sleep(800 * time.Millisecond)
+		time.Sleep(400 * time.Millisecond)
 		storeMu.Lock()
+		if runningJobs >= maxConcurrentJobs {
+			storeMu.Unlock()
+			continue
+		}
 		var next *Job
 		bestScore := -1
 		for i := range store.Jobs {
@@ -680,9 +692,17 @@ func workerLoop() {
 		jobCopy := *next
 		next.Status = "downloading"
 		next.Stage = "শুরু হচ্ছে…"
+		runningJobs++
 		saveStoreLocked()
 		storeMu.Unlock()
-		processJob(jobCopy)
+		go func(jc Job) {
+			defer func() {
+				storeMu.Lock()
+				runningJobs--
+				storeMu.Unlock()
+			}()
+			processJob(jc)
+		}(jobCopy)
 	}
 }
 
@@ -827,9 +847,9 @@ func processJob(job Job) {
 		analyzeLabel = "সরাসরি স্ট্রিম থেকে AI বিশ্লেষণ হচ্ছে (ডাউনলোড ছাড়াই)…"
 	}
 	setJobProgress(job.ID, "analyzing", analyzeLabel, 8)
-	anWorkers := 4
+	anWorkers := 8
 	if job.Eco {
-		anWorkers = 2
+		anWorkers = 3
 	}
 	setStreamed := func(v bool) {
 		storeMu.Lock()
@@ -841,21 +861,38 @@ func processJob(job Job) {
 		job.Streamed = v
 	}
 	setStreamed(streamMode)
-	scenes, energyDB, speechDB, anErr := analyzeMedia(ctx, ms, dur, jobDir, anWorkers, func(p float64) {
-		setJobProgress(job.ID, "analyzing", analyzeLabel, 8+p*0.42)
-	})
+	// subtitles fetch in parallel with analysis (independent network work)
+	var cueCh chan []Cue
+	if job.Subtitles || job.SubFile != "" {
+		cueCh = make(chan []Cue, 1)
+		go func() { cueCh <- fetchSubtitles(ctx, &job) }()
+	}
+	var cached *analysisCache
+	if streamMode {
+		cached = loadAnalysisCache(job.Source, dur)
+	}
+	var scenes, energyDB, speechDB []float64
+	var anErr error
+	if cached != nil {
+		scenes, energyDB, speechDB = cached.Scenes, cached.Energy, cached.Speech
+		setJobProgress(job.ID, "analyzing", "আগের বিশ্লেষণ পাওয়া গেছে — সরাসরি রেন্ডারে যাচ্ছে…", 50)
+	} else {
+		scenes, energyDB, speechDB, anErr = analyzeMedia(ctx, ms, dur, jobDir, anWorkers, func(p float64) {
+			setJobProgress(job.ID, "analyzing", analyzeLabel, 8+p*0.42)
+		})
+	}
 	if cancelled() {
 		return
 	}
 	streamFailed := func() bool {
 		return anErr != nil || (len(scenes) == 0 && energyAllFlat(energyDB))
 	}
-	if streamMode && streamFailed() {
+	if streamMode && cached == nil && streamFailed() {
 		// retry once with fresh stream URLs and the alternate format
 		// family (some progressive formats are unreadable by ffmpeg)
 		setJobProgress(job.ID, "analyzing", "স্ট্রিম আবার চেষ্টা করা হচ্ছে…", 10)
 		if info2, ferr := fetchStreamInfo(ctx, job.Source); ferr == nil {
-			if ams2 := info2.analysisSourceAlt(true); ams2 != nil {
+			if ams2 := info2.analysisSourceAlt(false); ams2 != nil {
 				sInfo = info2
 				ms = ams2
 				scenes, energyDB, speechDB, anErr = analyzeMedia(ctx, ms, dur, jobDir, anWorkers, func(p float64) {
@@ -867,7 +904,7 @@ func processJob(job Job) {
 			}
 		}
 	}
-	if streamMode && streamFailed() {
+	if streamMode && cached == nil && streamFailed() {
 		// streaming analysis failed — fall back to download + local analysis
 		setJobProgress(job.ID, "downloading", "সরাসরি স্ট্রিমে সমস্যা — ডাউনলোড করে করা হচ্ছে…", 12)
 		if !downloadToFile() {
@@ -909,7 +946,17 @@ func processJob(job Job) {
 	blocked = append(blocked, edgeSpeechRanges(energyDB, speechDB, dur)...)
 
 	// black-bar detection: render the real picture area full-screen
-	if cf := detectContentCrop(ctx, ms, dur); cf != nil {
+	if cached != nil && len(cached.CropFrac) == 4 {
+		cf := &cropFrac{W: cached.CropFrac[0], H: cached.CropFrac[1], X: cached.CropFrac[2], Y: cached.CropFrac[3]}
+		ms.crop = cf
+		job.CropFrac = cached.CropFrac
+		storeMu.Lock()
+		if j := findJob(job.ID); j != nil {
+			j.CropFrac = job.CropFrac
+			saveStoreLocked()
+		}
+		storeMu.Unlock()
+	} else if cf := detectContentCrop(ctx, ms, dur); cf != nil {
 		ms.crop = cf
 		job.CropFrac = []float64{cf.W, cf.H, cf.X, cf.Y}
 		storeMu.Lock()
@@ -921,11 +968,17 @@ func processJob(job Job) {
 		log.Printf("job %d: black bars detected, content crop w=%.2f h=%.2f x=%.2f y=%.2f", job.ID, cf.W, cf.H, cf.X, cf.Y)
 	}
 
-	// subtitles (for burn-in + caption generation)
+	if streamMode && cached == nil && anErr == nil {
+		saveAnalysisCache(job.Source, &analysisCache{
+			Dur: dur, Scenes: scenes, Energy: energyDB, Speech: speechDB,
+			CropFrac: job.CropFrac, HasAudio: ms.hasAudio,
+		})
+	}
+
+	// subtitles (for burn-in + caption generation) — fetched in parallel above
 	var cues []Cue
-	if job.Subtitles || job.SubFile != "" {
-		setJobProgress(job.ID, "analyzing", "সাবটাইটেল খোঁজা হচ্ছে…", 60)
-		cues = fetchSubtitles(ctx, &job)
+	if cueCh != nil {
+		cues = <-cueCh
 		if len(cues) > 0 {
 			saveCues(job.ID, cues)
 			job.Transcript = cuesTranscript(cues)
@@ -2153,7 +2206,9 @@ func renderSegment(ctx context.Context, job *Job, ms *mediaSource, start, length
 		"-c:a", "aac", "-b:a", "160k", "-ar", "48000",
 		"-t", strconv.FormatFloat(outLen, 'f', 2, 64),
 		"-movflags", "+faststart", outPath)
+	renderSem <- struct{}{}
 	errText, err := runFFmpegProgress(ctx, outLen, args, onProgress)
+	<-renderSem
 	if err != nil {
 		tail := errText
 		if len(tail) > 400 {

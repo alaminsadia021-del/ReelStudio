@@ -9,6 +9,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -196,7 +198,9 @@ func fetchStreamInfo(ctx context.Context, url string) (*streamInfo, error) {
 // the preference flips (separate pair first) — used when the first choice
 // proves unreadable by ffmpeg (e.g. some YouTube progressive formats).
 func (info *streamInfo) analysisFormats() (string, string) {
-	return info.analysisFormatsAlt(false)
+	// pair-first: a 144p video-only + low-bitrate audio pair transfers far
+	// fewer bytes than a combined 360p stream, so analysis is much faster
+	return info.analysisFormatsAlt(true)
 }
 
 func (info *streamInfo) analysisFormatsAlt(alt bool) (string, string) {
@@ -230,6 +234,11 @@ func (info *streamInfo) analysisFormatsAlt(alt bool) (string, string) {
 		}
 	}
 	if len(videos) == 0 {
+		// no separate video track (e.g. generic/DASH-manifest formats):
+		// fall back to a combined stream
+		if u, ok := pickCombined(); ok {
+			return u, ""
+		}
 		return "", ""
 	}
 	sort.Slice(videos, func(i, j int) bool {
@@ -242,21 +251,22 @@ func (info *streamInfo) analysisFormatsAlt(alt bool) (string, string) {
 		}
 		return hi < hj
 	})
+	// smallest video (144p is plenty for scene cuts) + smallest audio
+	// (energy analysis needs no fidelity) — fewest bytes, fastest analysis
 	v := videos[0]
-	for _, f := range videos {
-		if f.Height > 0 && f.Height <= 360 {
-			v = f
-		}
-	}
 	a := ""
 	if len(audios) > 0 {
-		sort.Slice(audios, func(i, j int) bool { return audios[i].ABR < audios[j].ABR })
-		a = audios[0].URL
-		for _, f := range audios {
-			if f.ABR > 0 && f.ABR <= 96 {
-				a = f.URL
+		sort.Slice(audios, func(i, j int) bool {
+			ai, aj := audios[i].ABR, audios[j].ABR
+			if ai == 0 {
+				ai = 9999
 			}
-		}
+			if aj == 0 {
+				aj = 9999
+			}
+			return ai < aj
+		})
+		a = audios[0].URL
 	}
 	if a != "" || !alt {
 		return v.URL, a
@@ -353,7 +363,7 @@ func probeStreamDuration(info *streamInfo) (float64, bool) {
 }
 
 func (info *streamInfo) analysisSource() *mediaSource {
-	return info.analysisSourceAlt(false)
+	return info.analysisSourceAlt(true) // pair-first (fewest bytes)
 }
 
 func (info *streamInfo) analysisSourceAlt(alt bool) *mediaSource {
@@ -508,6 +518,11 @@ func parseEnergyMetadata(content string, dur float64) []float64 {
 // single-pass analysis fail and fall back to downloading. Chunks also run
 // in parallel, so analysis is several times faster than before.
 
+// analysisSem caps concurrent analysis ffmpeg processes across all jobs
+// (analysis is network-bound; ~12 parallel range readers saturate most
+// connections without thrashing).
+var analysisSem = make(chan struct{}, 12)
+
 type chunkAnalysis struct {
 	start  float64
 	scenes []sceneScore
@@ -610,6 +625,7 @@ func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, j
 	if ms.isStream() {
 		args = append(args, ms.headerArgs()...)
 		args = append(args, ms.reconnectArgs()...)
+		args = append(args, "-probesize", "2097152", "-analyzeduration", "2000000")
 		args = append(args, seek(vStart, vLen)...)
 		args = append(args, "-i", ms.videoURL)
 		if ms.hasAudio {
@@ -619,6 +635,7 @@ func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, j
 			}
 			args = append(args, ms.headerArgs()...)
 			args = append(args, ms.reconnectArgs()...)
+			args = append(args, "-probesize", "2097152", "-analyzeduration", "2000000")
 			args = append(args, seek(start, length)...)
 			args = append(args, "-i", aURL)
 		}
@@ -631,7 +648,7 @@ func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, j
 		}
 	}
 	var fc strings.Builder
-	fmt.Fprintf(&fc, "[%d:v]fps=%d,scale=320:-2,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=%s[vout]", vIdx, fps, sceneName)
+	fmt.Fprintf(&fc, "[%d:v]fps=%d,scale=256:-2,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=%s[vout]", vIdx, fps, sceneName)
 	if ms.hasAudio {
 		fmt.Fprintf(&fc, ";[%d:a]asplit=2[ae][as]", aIdx)
 		fmt.Fprintf(&fc, ";[ae]aresample=8000,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=%s[aout]", energyName)
@@ -664,14 +681,11 @@ func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, j
 // analyzeMedia produces scene cuts, per-second broadband energy and
 // per-second speech-band (300–3400 Hz) energy via parallel chunks.
 func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir string, workers int, onProgress func(float64)) ([]float64, []float64, []float64, error) {
-	fps := 2
-	if dur > 3600 {
-		fps = 1
-	}
+	fps := 1 // 1 frame/sec is plenty for scene cuts; boundaries refine by silence
 	if workers < 1 {
 		workers = 1
 	}
-	const chunkLen = 120.0
+	const chunkLen = 60.0
 	nChunks := int(math.Ceil(dur / chunkLen))
 	if nChunks < 1 {
 		nChunks = 1
@@ -692,6 +706,7 @@ func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir stri
 		onProgress(sum / float64(nChunks))
 	}
 	sem := make(chan struct{}, workers)
+	_ = sem
 	var wg sync.WaitGroup
 	var firstErr error
 	var errOnce sync.Once
@@ -706,6 +721,8 @@ func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir stri
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			analysisSem <- struct{}{}
+			defer func() { <-analysisSem }()
 			prog := func(p float64) {
 				mu.Lock()
 				fracs[idx] = p
@@ -734,6 +751,53 @@ func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir stri
 	}
 	scenes, energy, speech := mergeChunkAnalysis(results, dur, ms.hasAudio)
 	return scenes, energy, speech, nil
+}
+
+// ---------- analysis cache ----------
+//
+// Re-running the same link should not re-analyze: scenes/energy/crop are
+// cached per URL (video content at a URL is immutable; live excluded).
+
+type analysisCache struct {
+	Dur      float64   `json:"dur"`
+	Scenes   []float64 `json:"scenes"`
+	Energy   []float64 `json:"energy"`
+	Speech   []float64 `json:"speech"`
+	CropFrac []float64 `json:"cropFrac,omitempty"`
+	HasAudio bool      `json:"hasAudio"`
+	TS       int64     `json:"ts"`
+}
+
+func analysisCachePath(url string) string {
+	sum := sha256.Sum256([]byte(url))
+	return filepath.Join(dataDir, "analysis-cache", hex.EncodeToString(sum[:])+".json")
+}
+
+func loadAnalysisCache(url string, dur float64) *analysisCache {
+	b, err := os.ReadFile(analysisCachePath(url))
+	if err != nil {
+		return nil
+	}
+	var c analysisCache
+	if json.Unmarshal(b, &c) != nil {
+		return nil
+	}
+	if math.Abs(c.Dur-dur) > 3 || len(c.Energy) < 10 || len(c.Speech) < 10 {
+		return nil
+	}
+	return &c
+}
+
+func saveAnalysisCache(url string, c *analysisCache) {
+	c.TS = time.Now().Unix()
+	b, err := json.Marshal(c)
+	if err != nil {
+		return
+	}
+	p := analysisCachePath(url)
+	if os.MkdirAll(filepath.Dir(p), 0o755) == nil {
+		_ = os.WriteFile(p, b, 0o644)
+	}
 }
 
 // ---------- story length ----------
