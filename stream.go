@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ---------- media source ----------
@@ -30,6 +32,7 @@ type mediaSource struct {
 	headers  map[string]string
 	hasAudio bool
 	dur      float64
+	crop     *cropFrac // detected picture area inside black bars (nil = full frame)
 }
 
 func fileSource(path string, dur float64, hasAudio bool) *mediaSource {
@@ -538,4 +541,202 @@ func resolveStoryMins(dur float64, requested int) int {
 	default:
 		return 45
 	}
+}
+
+// ---------- black-bar (letterbox) detection ----------
+
+type cropFrac struct{ W, H, X, Y float64 }
+
+var cropRe = regexp.MustCompile(`crop=(\d+):(\d+):(\d+):(\d+)`)
+var dimRe = regexp.MustCompile(`Video:[^\n]*?(\d{2,5})x(\d{2,5})`)
+
+func parseCropDetect(stderr string) (*cropFrac, bool) {
+	dm := dimRe.FindStringSubmatch(stderr)
+	if dm == nil {
+		return nil, false
+	}
+	iw, _ := strconv.Atoi(dm[1])
+	ih, _ := strconv.Atoi(dm[2])
+	if iw <= 0 || ih <= 0 {
+		return nil, false
+	}
+	matches := cropRe.FindAllStringSubmatch(stderr, -1)
+	if len(matches) == 0 {
+		return nil, false
+	}
+	// use the most frequent crop (content bounds are stable across frames)
+	counts := map[string]int{}
+	best := ""
+	for _, m := range matches {
+		k := m[1] + ":" + m[2] + ":" + m[3] + ":" + m[4]
+		counts[k]++
+		if counts[k] > counts[best] {
+			best = k
+		}
+	}
+	parts := strings.Split(best, ":")
+	w, _ := strconv.Atoi(parts[0])
+	h, _ := strconv.Atoi(parts[1])
+	x, _ := strconv.Atoi(parts[2])
+	y, _ := strconv.Atoi(parts[3])
+	if w <= 0 || h <= 0 {
+		return nil, false
+	}
+	return &cropFrac{W: float64(w) / float64(iw), H: float64(h) / float64(ih), X: float64(x) / float64(iw), Y: float64(y) / float64(ih)}, true
+}
+
+// detectContentCrop samples a few points of the video and finds the real
+// picture area inside any baked-in black bars, as fractions of the frame.
+func detectContentCrop(ctx context.Context, ms *mediaSource, dur float64) *cropFrac {
+	points := []float64{0.5}
+	if dur >= 60 {
+		points = []float64{0.1, 0.3, 0.5, 0.7, 0.9}
+	} else if dur >= 20 {
+		points = []float64{0.25, 0.5, 0.75}
+	}
+	var samples []cropFrac
+	for _, p := range points {
+		t := dur * p
+		inArgs, vIdx, _, _ := ms.inputArgs(t, 2.5)
+		args := append([]string{"-y"}, inArgs...)
+		args = append(args, "-map", fmt.Sprintf("%d:v", vIdx), "-vf", "cropdetect=limit=24:round=2:reset=0", "-f", "null", "-")
+		cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+		hideWindow(cmd)
+		out, _ := cmd.CombinedOutput()
+		if cf, ok := parseCropDetect(string(out)); ok {
+			samples = append(samples, *cf)
+		}
+	}
+	if len(samples) == 0 {
+		return nil
+	}
+	median := func(get func(cropFrac) float64) float64 {
+		vals := make([]float64, len(samples))
+		for i, s := range samples {
+			vals[i] = get(s)
+		}
+		sort.Float64s(vals)
+		return vals[len(vals)/2]
+	}
+	cf := &cropFrac{
+		W: median(func(c cropFrac) float64 { return c.W }),
+		H: median(func(c cropFrac) float64 { return c.H }),
+		X: median(func(c cropFrac) float64 { return c.X }),
+		Y: median(func(c cropFrac) float64 { return c.Y }),
+	}
+	if cf.W >= 0.97 && cf.H >= 0.97 {
+		return nil // no meaningful bars
+	}
+	if cf.W < 0.3 || cf.H < 0.3 {
+		return nil // implausible — trust the full frame instead
+	}
+	if cf.X+cf.W > 1 {
+		cf.W = 1 - cf.X
+	}
+	if cf.Y+cf.H > 1 {
+		cf.H = 1 - cf.Y
+	}
+	return cf
+}
+
+func (c *cropFrac) filter() string {
+	return fmt.Sprintf("crop=w='floor(iw*%.4f/2)*2':h='floor(ih*%.4f/2)*2':x='floor(iw*%.4f/2)*2':y='floor(ih*%.4f/2)*2'", c.W, c.H, c.X, c.Y)
+}
+
+// ---------- blocked ranges (ads / intro / credits) ----------
+
+type timeRange struct{ Start, End float64 }
+
+func overlapFrac(ranges []timeRange, start, end float64) float64 {
+	if end <= start {
+		return 0
+	}
+	covered := 0.0
+	for _, r := range ranges {
+		s := math.Max(start, r.Start)
+		e := math.Min(end, r.End)
+		if e > s {
+			covered += e - s
+		}
+	}
+	return covered / (end - start)
+}
+
+var ytIDRe = regexp.MustCompile(`(?:youtube\.com/(?:watch\?v=|shorts/|live/|embed/)|youtu\.be/)([A-Za-z0-9_-]{6,20})`)
+
+func youtubeVideoID(url string) string {
+	if m := ytIDRe.FindStringSubmatch(url); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// fetchSponsorRanges asks the community SponsorBlock database for ad /
+// intro / outro / self-promo ranges of a YouTube video. Best effort:
+// any failure returns nil and heuristics take over.
+func fetchSponsorRanges(ctx context.Context, url string) []timeRange {
+	id := youtubeVideoID(url)
+	if id == "" {
+		return nil
+	}
+	cats := `["sponsor","selfpromo","interaction","intro","outro","preview","music_offtopic"]`
+	api := "https://sponsor.ajay.app/api/skipSegments?videoID=" + id + "&categories=" + cats
+	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, "GET", api, nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil
+	}
+	var items []struct {
+		Segment  [2]float64 `json:"segment"`
+		Category string     `json:"category"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&items); err != nil {
+		return nil
+	}
+	var ranges []timeRange
+	for _, it := range items {
+		if it.Segment[1] > it.Segment[0] {
+			ranges = append(ranges, timeRange{it.Segment[0], it.Segment[1]})
+		}
+	}
+	return ranges
+}
+
+// edgeSpeechRanges blocks a speech-free intro (title/credits before the
+// first real dialogue) and a speech-free outro (end credits).
+func edgeSpeechRanges(db, speech []float64, dur float64) []timeRange {
+	strong := func(i int) bool {
+		return i >= 0 && i < len(db) && i < len(speech) && db[i] > -45 && speech[i] >= db[i]-6
+	}
+	first := -1
+	for i := 0; i+2 < len(db); i++ {
+		if strong(i) && strong(i+1) && strong(i+2) {
+			first = i
+			break
+		}
+	}
+	last := -1
+	for i := len(db) - 3; i >= 0; i-- {
+		if strong(i) && strong(i+1) && strong(i+2) {
+			last = i + 2
+			break
+		}
+	}
+	var ranges []timeRange
+	if first >= 8 {
+		ranges = append(ranges, timeRange{0, float64(first) - 1})
+	}
+	if last >= 0 && dur-float64(last) >= 8 {
+		ranges = append(ranges, timeRange{float64(last) + 1, dur})
+	}
+	return ranges
 }

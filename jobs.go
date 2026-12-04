@@ -219,8 +219,15 @@ func handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		textPos = "bottom"
 	}
 
+	outFolder := ""
+	if of := get("outputFolder"); of != "" {
+		if norm, nerr := normalizeOutputPath(of); nerr == nil && norm != "" {
+			outFolder = norm
+		}
+	}
+
 	job := Job{
-		ID: jobID, UserID: u.ID, SourceType: sourceType, Source: source,
+		ID: jobID, UserID: u.ID, SourceType: sourceType, Source: source, OutputFolder: outFolder,
 		Title: title, Platform: platformOf(url), Mode: mode, Aspect: aspect,
 		Quality: quality, ReelLen: reelLen, ReelCount: reelCount, StoryMins: storyMins,
 		Fit: fit, CropX: get("cropX"),
@@ -565,6 +572,9 @@ func handleRerender(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "মূল ভিডিও আর নেই — নতুন কাজ তৈরি করুন")
 		return
 	}
+	if len(j.CropFrac) == 4 {
+		rms.crop = &cropFrac{W: j.CropFrac[0], H: j.CropFrac[1], X: j.CropFrac[2], Y: j.CropFrac[3]}
+	}
 	// apply edits to a copy of job options for this output
 	editJob := *j
 	if req.Aspect != "" {
@@ -856,6 +866,26 @@ func processJob(job Job) {
 	}
 	storeMu.Unlock()
 
+	// blocked ranges: SponsorBlock (ads/intro/outro) + speech-free edges
+	var blocked []timeRange
+	if job.SourceType == "url" {
+		blocked = append(blocked, fetchSponsorRanges(ctx, job.Source)...)
+	}
+	blocked = append(blocked, edgeSpeechRanges(energyDB, speechDB, dur)...)
+
+	// black-bar detection: render the real picture area full-screen
+	if cf := detectContentCrop(ctx, ms, dur); cf != nil {
+		ms.crop = cf
+		job.CropFrac = []float64{cf.W, cf.H, cf.X, cf.Y}
+		storeMu.Lock()
+		if j := findJob(job.ID); j != nil {
+			j.CropFrac = job.CropFrac
+			saveStoreLocked()
+		}
+		storeMu.Unlock()
+		log.Printf("job %d: black bars detected, content crop w=%.2f h=%.2f x=%.2f y=%.2f", job.ID, cf.W, cf.H, cf.X, cf.Y)
+	}
+
 	// subtitles (for burn-in + caption generation)
 	var cues []Cue
 	if job.Subtitles || job.SubFile != "" {
@@ -884,9 +914,9 @@ func processJob(job Job) {
 			saveStoreLocked()
 		}
 		storeMu.Unlock()
-		segments = pickStorySegments(energyDB, speechDB, scenes, dur, job.StoryMins, chapters)
+		segments = pickStorySegments(energyDB, speechDB, scenes, dur, job.StoryMins, chapters, blocked)
 	} else {
-		segments = pickReelSegments(energyDB, speechDB, scenes, dur, job.ReelLen, job.ReelCount)
+		segments = pickReelSegments(energyDB, speechDB, scenes, dur, job.ReelLen, job.ReelCount, blocked)
 	}
 	if len(segments) == 0 {
 		fail("হাইলাইট খুঁজে পাওয়া যায়নি — আরেকটি ভিডিও দিয়ে চেষ্টা করুন")
@@ -899,6 +929,9 @@ func processJob(job Job) {
 	outRoot := outputRoot
 	if jobUser != nil {
 		outRoot = outputRootFor(jobUser)
+	}
+	if job.OutputFolder != "" {
+		outRoot = job.OutputFolder
 	}
 	storeMu.Unlock()
 	outDir := filepath.Join(outRoot, strconv.Itoa(job.ID))
@@ -930,17 +963,6 @@ func processJob(job Job) {
 				return nil, err
 			}
 			outs = append(outs, out)
-			reelSegs := pickReelSegments(energyDB, speechDB, scenes, dur, job.ReelLen, 4)
-			for i, seg := range reelSegs {
-				if cancelled() {
-					return outs, fmt.Errorf("বাতিল করা হয়েছে")
-				}
-				setJobProgress(job.ID, "rendering", fmt.Sprintf("বোনাস রিলস %d/%d রেন্ডার হচ্ছে…", i+1, len(reelSegs)), 98)
-				o, err := renderOneOutput(ctx, &job, rms, seg, outDir, cues, i+2, fmt.Sprintf("রিলস %d", i+1))
-				if err == nil {
-					outs = append(outs, o)
-				}
-			}
 			return outs, nil
 		}
 		// reels: render in parallel (2 at a time unless Eco)
@@ -990,6 +1012,9 @@ func processJob(job Job) {
 	if streamMode && sInfo != nil {
 		rms := sInfo.renderSource(job.Quality)
 		if rms != nil {
+			rms.crop = ms.crop
+		}
+		if rms != nil {
 			setJobProgress(job.ID, "rendering", "সরাসরি স্ট্রিম থেকে ফুল কোয়ালিটিতে রেন্ডার হচ্ছে…", 63)
 			outputs, err = renderAll(rms)
 			if err != nil && !cancelled() {
@@ -997,6 +1022,7 @@ func processJob(job Job) {
 				if info2, ferr := fetchStreamInfo(ctx, job.Source); ferr == nil {
 					sInfo = info2
 					if rms2 := info2.renderSource(job.Quality); rms2 != nil {
+						rms2.crop = ms.crop
 						outputs, err = renderAll(rms2)
 					}
 				}
@@ -1043,7 +1069,11 @@ func processJob(job Job) {
 	storeMu.Unlock()
 	for i := range outputs {
 		if aiCap {
-			outputs[i].Caption = generateCaptions(job.Title, job.Transcript, job.Platform, outputs[i].Label)[0]
+			slice := transcriptSlice(cues, outputs[i].Start, outputs[i].End)
+			if slice == "" {
+				slice = job.Transcript
+			}
+			outputs[i].Caption = generateCaptions(job.Title, slice, job.Platform, outputs[i].Label, int64(job.ID*100+i))[0]
 		} else {
 			outputs[i].Caption = cleanTitle(job.Title)
 		}
@@ -1058,13 +1088,52 @@ func processJob(job Job) {
 		j.Progress = 100
 		j.FinishedAt = time.Now().Format("2006-01-02 15:04")
 		if job.Mode == "story" {
-			notifyLocked(j.UserID, "done", fmt.Sprintf("স্টোরি সামারি তৈরি! %s — মূল অংশ দিয়ে %d মিনিটের ভিডিও + বোনাস রিলস।", job.Title, job.StoryMins))
+			notifyLocked(j.UserID, "done", fmt.Sprintf("স্টোরি সামারি তৈরি! %s — মূল অংশ দিয়ে %d মিনিটের ভিডিও।", job.Title, job.StoryMins))
 		} else {
 			notifyLocked(j.UserID, "done", fmt.Sprintf("%dটি রিলস তৈরি! %s", len(outputs), job.Title))
 		}
 		saveStoreLocked()
 	}
 	storeMu.Unlock()
+}
+
+// joinWithCrossfade joins story parts with 0.4s video/audio crossfades.
+func joinWithCrossfade(ctx context.Context, job *Job, segs []segment, tmpDir, outPath string, onProgress func(float64)) error {
+	speed := job.Speed
+	if speed < 0.5 || speed > 2 {
+		speed = 1
+	}
+	args := []string{"-y"}
+	for i := range segs {
+		args = append(args, "-i", filepath.Join(tmpDir, fmt.Sprintf("seg-%03d.mp4", i)))
+	}
+	const fade = 0.4
+	var fc strings.Builder
+	offset := 0.0
+	curV, curA := "[0:v]", "[0:a]"
+	total := 0.0
+	for i, sg := range segs {
+		d := (sg.End - sg.Start) / speed
+		total += d
+		if i == 0 {
+			offset = d - fade
+			continue
+		}
+		nv := fmt.Sprintf("[vx%d]", i)
+		na := fmt.Sprintf("[ax%d]", i)
+		fmt.Fprintf(&fc, "%s[%d:v]xfade=transition=fade:duration=%.2f:offset=%.2f%s;", curV, i, fade, offset, nv)
+		fmt.Fprintf(&fc, "%s[%d:a]acrossfade=d=%.2f%s;", curA, i, fade, na)
+		curV, curA = nv, na
+		offset += d - fade
+	}
+	total -= fade * float64(len(segs)-1)
+	args = append(args, "-filter_complex", strings.TrimSuffix(fc.String(), ";"),
+		"-map", curV, "-map", curA,
+		"-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+		"-c:a", "aac", "-b:a", "160k", "-ar", "48000",
+		"-movflags", "+faststart", outPath)
+	_, err := runFFmpegProgress(ctx, total, args, onProgress)
+	return err
 }
 
 func copyFile(src, dst string) error {
@@ -1332,9 +1401,10 @@ func downsampleEnergy(db []float64, maxPoints int) []float64 {
 }
 
 type segment struct {
-	Start float64
-	End   float64
-	Score float64
+	Start   float64
+	End     float64
+	Score   float64
+	ThumbAt float64 // absolute time of the strongest speech second (thumbnail)
 }
 
 // energyNorm returns the 90th-percentile per-second linear energy, used to
@@ -1381,7 +1451,10 @@ func energyNorm(db []float64) float64 {
 // windowScore scores [start, start+len) using dialogue energy + scene activity.
 // Dialogue is detected primarily in the speech band (300–3400 Hz) so music and
 // noise peaks do not outrank real conversation; broadband energy supports it.
-func windowScore(db, speech []float64, scenes []float64, start, length, norm, speechNorm float64) float64 {
+func windowScore(db, speech []float64, scenes []float64, start, length, norm, speechNorm float64, blocked []timeRange) float64 {
+	if overlapFrac(blocked, start, start+length) > 0.15 {
+		return 0.001 // ads / intro / credits — never a highlight
+	}
 	s := int(start)
 	e := int(start + length)
 	if s < 0 {
@@ -1496,7 +1569,68 @@ func snapEndToScene(scenes []float64, end, dur float64) float64 {
 	return best
 }
 
-func pickReelSegments(db, speech []float64, scenes []float64, dur float64, reelLen, count int) []segment {
+// refineSegment moves segment boundaries to natural speech boundaries:
+// start just after a silence dip / scene cut, end at the next silence dip
+// or scene cut, so dialogue is not cut mid-sentence.
+func refineSegment(seg segment, db, scenes []float64, dur float64) segment {
+	start, end := seg.Start, seg.End
+	// start: latest silence-dip end or scene cut within [start-4, start+1]
+	bestStart := start
+	for i := int(start) - 4; i <= int(start)+1; i++ {
+		if i >= 0 && i+1 < len(db) && db[i] < -48 && db[i+1] >= -48 {
+			if float64(i+1) > bestStart || bestStart == start {
+				bestStart = float64(i + 1)
+			}
+		}
+	}
+	for _, c := range scenes {
+		if c >= start-3 && c <= start+1 && c > bestStart {
+			bestStart = c
+		}
+	}
+	if bestStart < 0 {
+		bestStart = 0
+	}
+	// end: first silence dip within [end-1, end+8], else scene cut in [end-2, end+4]
+	bestEnd := end
+	found := false
+	for i := int(end) - 1; i <= int(end)+8 && i+1 < len(db); i++ {
+		if i >= 0 && db[i] < -48 && db[i+1] < -48 {
+			bestEnd = float64(i) + 0.4
+			found = true
+			break
+		}
+	}
+	if !found {
+		for _, c := range scenes {
+			if c >= end-2 && c <= end+4 {
+				bestEnd = c
+				break
+			}
+		}
+	}
+	if bestEnd > dur {
+		bestEnd = dur
+	}
+	if bestEnd-bestStart < 8 {
+		return seg
+	}
+	return segment{Start: bestStart, End: bestEnd, Score: seg.Score, ThumbAt: seg.ThumbAt}
+}
+
+// speechPeakAt returns the second with the strongest speech energy in [s,e).
+func speechPeakAt(speech []float64, s, e float64) float64 {
+	best, bestV := s, -1e9
+	for i := int(s); i < int(e) && i < len(speech); i++ {
+		if i >= 0 && speech[i] > bestV {
+			bestV = speech[i]
+			best = float64(i)
+		}
+	}
+	return best
+}
+
+func pickReelSegments(db, speech []float64, scenes []float64, dur float64, reelLen, count int, blocked []timeRange) []segment {
 	norm := energyNorm(db)
 	speechNorm := energyNormP(speech, 0.75)
 	length := float64(reelLen)
@@ -1513,7 +1647,7 @@ func pickReelSegments(db, speech []float64, scenes []float64, dur float64, reelL
 	var cands []cand
 	step := 5.0
 	for s := 0.0; s+length <= dur+0.5; s += step {
-		cands = append(cands, cand{s, windowScore(db, speech, scenes, s, length, norm, speechNorm)})
+		cands = append(cands, cand{s, windowScore(db, speech, scenes, s, length, norm, speechNorm, blocked)})
 	}
 	if len(cands) == 0 {
 		return []segment{{Start: 0, End: dur, Score: 1}}
@@ -1541,7 +1675,10 @@ func pickReelSegments(db, speech []float64, scenes []float64, dur float64, reelL
 			continue
 		}
 		st := snapToScene(scenes, c.start)
-		picked = append(picked, segment{Start: st, End: snapEndToScene(scenes, st+length, dur), Score: c.score})
+		seg := segment{Start: st, End: snapEndToScene(scenes, st+length, dur), Score: c.score}
+		seg = refineSegment(seg, db, scenes, dur)
+		seg.ThumbAt = speechPeakAt(speech, seg.Start, seg.End)
+		picked = append(picked, seg)
 	}
 	sort.Slice(picked, func(i, j int) bool { return picked[i].Start < picked[j].Start })
 	return picked
@@ -1551,7 +1688,7 @@ func pickReelSegments(db, speech []float64, scenes []float64, dur float64, reelL
 // timeline so the main story points stay in order. Real chapters (from the
 // platform) are used when available; otherwise the timeline is split into
 // equal chapters. Works for 3-hour movies with 30–45 minute summaries.
-func pickStorySegments(db, speech []float64, scenes []float64, dur float64, storyMins int, chapters []chapterRange) []segment {
+func pickStorySegments(db, speech []float64, scenes []float64, dur float64, storyMins int, chapters []chapterRange, blocked []timeRange) []segment {
 	norm := energyNorm(db)
 	speechNorm := energyNormP(speech, 0.75)
 	target := float64(storyMins * 60)
@@ -1621,31 +1758,89 @@ func pickStorySegments(db, speech []float64, scenes []float64, dur float64, stor
 			parts = append(parts, part{float64(i) * partDur, float64(i+1) * partDur, segLen})
 		}
 	}
-	var segs []segment
+	// first pass: best window per part
+	type partBest struct {
+		p     part
+		start float64
+		score float64
+	}
+	var bests []partBest
+	globalBest := 0.0
 	for _, p := range parts {
 		bestStart := p.start
 		bestScore := -1.0
 		for s := p.start; s+p.segLen <= p.end+1; s += 5 {
-			sc := windowScore(db, speech, scenes, s, p.segLen, norm, speechNorm)
+			sc := windowScore(db, speech, scenes, s, p.segLen, norm, speechNorm, blocked)
 			if sc > bestScore {
 				bestScore = sc
 				bestStart = s
 			}
 		}
-		st := snapToScene(scenes, bestStart)
-		if st < p.start {
-			st = p.start
+		bests = append(bests, partBest{p, bestStart, bestScore})
+		if bestScore > globalBest {
+			globalBest = bestScore
 		}
-		end := snapEndToScene(scenes, st+p.segLen, dur)
+	}
+	// skip parts that are intro/credits/ads: mostly blocked, or far weaker
+	// than the best dialogue part. Always keep at least 3 parts.
+	keep := make([]bool, len(bests))
+	kept := 0
+	for i, b := range bests {
+		blockedPart := overlapFrac(blocked, b.p.start, b.p.end) > 0.6
+		weakPart := globalBest > 0 && b.score < 0.12*globalBest
+		if !blockedPart && !weakPart {
+			keep[i] = true
+			kept++
+		}
+	}
+	if kept < 3 {
+		order := make([]int, len(bests))
+		for i := range order {
+			order[i] = i
+		}
+		sort.Slice(order, func(a, b int) bool { return bests[order[a]].score > bests[order[b]].score })
+		for _, idx := range order {
+			if kept >= 3 {
+				break
+			}
+			if !keep[idx] {
+				keep[idx] = true
+				kept++
+			}
+		}
+	}
+	var segs []segment
+	for i, b := range bests {
+		if !keep[i] {
+			continue
+		}
+		st := snapToScene(scenes, b.start)
+		if st < b.p.start {
+			st = b.p.start
+		}
+		end := snapEndToScene(scenes, st+b.p.segLen, dur)
 		if end > dur {
 			end = dur
 		}
 		if end-st < 8 {
 			continue
 		}
-		segs = append(segs, segment{Start: st, End: end, Score: bestScore})
+		seg := refineSegment(segment{Start: st, End: end, Score: b.score}, db, scenes, dur)
+		seg.ThumbAt = speechPeakAt(speech, seg.Start, seg.End)
+		segs = append(segs, seg)
 	}
-	return segs
+	// de-overlap neighbours after refinement
+	sort.Slice(segs, func(i, j int) bool { return segs[i].Start < segs[j].Start })
+	var out []segment
+	for _, sg := range segs {
+		if len(out) > 0 && sg.Start < out[len(out)-1].End {
+			sg.Start = out[len(out)-1].End
+		}
+		if sg.End-sg.Start >= 8 {
+			out = append(out, sg)
+		}
+	}
+	return out
 }
 
 // ---------- rendering ----------
@@ -1805,10 +2000,14 @@ func renderSegment(ctx context.Context, job *Job, ms *mediaSource, start, length
 	} else if job.CropX == "right" {
 		cropXExpr = "iw-ow"
 	}
+	cropPrefix := ""
+	if ms.crop != nil {
+		cropPrefix = ms.crop.filter() + ","
+	}
 	if job.Fit == "blurpad" {
-		fmt.Fprintf(&vf, "[%d:v]split=2[bgs][fgs];[bgs]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,gblur=sigma=40[bg];[fgs]scale=%d:%d:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p[v0]", vIdx, W, H, W, H, W, H)
+		fmt.Fprintf(&vf, "[%d:v]%ssplit=2[bgs][fgs];[bgs]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,gblur=sigma=40[bg];[fgs]scale=%d:%d:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p[v0]", vIdx, cropPrefix, W, H, W, H, W, H)
 	} else {
-		fmt.Fprintf(&vf, "[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:%s:0,fps=30,format=yuv420p[v0]", vIdx, W, H, W, H, cropXExpr)
+		fmt.Fprintf(&vf, "[%d:v]%sscale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:%s:0,fps=30,format=yuv420p[v0]", vIdx, cropPrefix, W, H, W, H, cropXExpr)
 	}
 	cur := "v0"
 	step := 1
@@ -1929,7 +2128,14 @@ func renderSegment(ctx context.Context, job *Job, ms *mediaSource, start, length
 }
 
 func makeThumb(videoPath, thumbPath string) {
-	cmd := exec.Command(ffmpegPath, "-y", "-ss", "1", "-i", videoPath, "-frames:v", "1", "-vf", "scale=360:-2", thumbPath)
+	makeThumbAt(videoPath, thumbPath, 1)
+}
+
+func makeThumbAt(videoPath, thumbPath string, t float64) {
+	if t < 0 {
+		t = 0
+	}
+	cmd := exec.Command(ffmpegPath, "-y", "-ss", strconv.FormatFloat(t, 'f', 2, 64), "-i", videoPath, "-frames:v", "1", "-vf", "scale=360:-2", thumbPath)
 	hideWindow(cmd)
 	_ = cmd.Run()
 }
@@ -1944,7 +2150,21 @@ func renderOneOutput(ctx context.Context, job *Job, ms *mediaSource, seg segment
 	if job.SilenceCut {
 		silenceCutFile(ctx, outPath)
 	}
-	makeThumb(outPath, thumbPath)
+	thumbT := 1.0
+	if seg.ThumbAt > seg.Start {
+		speed := job.Speed
+		if speed < 0.5 || speed > 2 {
+			speed = 1
+		}
+		thumbT = (seg.ThumbAt - seg.Start) / speed
+		if maxT := (seg.End - seg.Start) / speed; thumbT > maxT-0.5 {
+			thumbT = maxT - 0.5
+		}
+		if thumbT < 0 {
+			thumbT = 0
+		}
+	}
+	makeThumbAt(outPath, thumbPath, thumbT)
 	return Output{File: outPath, Thumb: thumbPath, Start: seg.Start, End: seg.End, Score: seg.Score, Label: label}, nil
 }
 
@@ -1991,19 +2211,35 @@ func renderStory(ctx context.Context, job *Job, ms *mediaSource, segs []segment,
 	_ = os.WriteFile(listFile, []byte(strings.Join(listLines, "\n")), 0o644)
 	outPath := filepath.Join(outDir, "story-summary.mp4")
 	thumbPath := filepath.Join(outDir, "story-summary.jpg")
-	_, err := runFFmpegProgress(ctx, float64(job.StoryMins*60), []string{"-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", "-movflags", "+faststart", outPath}, func(p float64) {
-		if onProgress != nil {
-			onProgress(90 + p*0.1)
-		}
-	})
-	if err != nil {
-		// fallback re-encode concat
-		_, err2 := runFFmpegProgress(ctx, float64(job.StoryMins*60), []string{"-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-movflags", "+faststart", outPath}, nil)
-		if err2 != nil {
-			return Output{}, err2
+	totalDur := 0.0
+	for _, sg := range segs {
+		totalDur += sg.End - sg.Start
+	}
+	// smooth crossfades between parts so joins feel intentional, not abrupt
+	joined := false
+	if len(segs) >= 2 {
+		if err := joinWithCrossfade(ctx, job, segs, tmpDir, outPath, func(p float64) {
+			if onProgress != nil {
+				onProgress(90 + p*0.1)
+			}
+		}); err == nil {
+			joined = true
 		}
 	}
-	makeThumb(outPath, thumbPath)
+	if !joined {
+		_, err := runFFmpegProgress(ctx, totalDur, []string{"-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", "-movflags", "+faststart", outPath}, func(p float64) {
+			if onProgress != nil {
+				onProgress(90 + p*0.1)
+			}
+		})
+		if err != nil {
+			_, err2 := runFFmpegProgress(ctx, totalDur, []string{"-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-movflags", "+faststart", outPath}, nil)
+			if err2 != nil {
+				return Output{}, err2
+			}
+		}
+	}
+	makeThumbAt(outPath, thumbPath, totalDur*0.3)
 	total := 0.0
 	for _, s := range segs {
 		total += s.End - s.Start

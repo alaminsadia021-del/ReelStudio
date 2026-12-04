@@ -53,31 +53,31 @@ func isSuperAdminEmail(email string) bool {
 }
 
 var (
-	exeDir     string
-	dataDir    string
-	jobsDir    string
-	outputRoot string
-	portable   bool
-	fontPath   string
-	ytdlpPath  string
-	ffmpegPath string
-	store      *Store
-	storeMu    sync.Mutex
-	sessions   = map[string]int{} // token -> userID
-	sessMu     sync.Mutex
-	cancels    = map[int]context.CancelFunc{}
-	cancelMu   sync.Mutex
+	exeDir      string
+	dataDir     string
+	jobsDir     string
+	outputRoot  string
+	portable    bool
+	fontPath    string
+	ytdlpPath   string
+	ffmpegPath  string
+	store       *Store
+	storeMu     sync.Mutex
+	sessions    = map[string]int{} // token -> userID
+	sessMu      sync.Mutex
+	cancels     = map[int]context.CancelFunc{}
+	cancelMu    sync.Mutex
 	syncPassMem string // last cloud-sync password, memory only
 )
 
 // ---------- data model ----------
 
 type UserSettings struct {
-	Theme       string `json:"theme"`
-	Accent      string `json:"accent"`
-	Lang        string `json:"lang"`
-	Eco         bool   `json:"eco"`
-	NotifySound bool   `json:"notifySound"`
+	Theme        string `json:"theme"`
+	Accent       string `json:"accent"`
+	Lang         string `json:"lang"`
+	Eco          bool   `json:"eco"`
+	NotifySound  bool   `json:"notifySound"`
 	OutputFolder string `json:"outputFolder,omitempty"`
 }
 
@@ -88,21 +88,21 @@ type WebAuthnCred struct {
 }
 
 type User struct {
-	ID         int          `json:"id"`
-	Name       string       `json:"name"`
-	Email      string       `json:"email"`
-	PassHash   string       `json:"passHash"`
-	Role       string       `json:"role"` // superadmin, admin, user
-	Plan       string       `json:"plan"` // free, pro, agency
-	PlanExpiry string       `json:"planExpiry"`
-	Suspended  bool         `json:"suspended"`
-	CompFree   bool         `json:"compFree"` // admin-granted free access
-	PinHash    string       `json:"pinHash,omitempty"`
-	RecoveryHash string     `json:"recoveryHash,omitempty"`
-	MustChangePass bool     `json:"mustChangePass,omitempty"`
-	WebAuthn   *WebAuthnCred `json:"webauthn,omitempty"`
-	Settings   UserSettings `json:"settings"`
-	CreatedAt  string       `json:"createdAt"`
+	ID             int           `json:"id"`
+	Name           string        `json:"name"`
+	Email          string        `json:"email"`
+	PassHash       string        `json:"passHash"`
+	Role           string        `json:"role"` // superadmin, admin, user
+	Plan           string        `json:"plan"` // free, pro, agency
+	PlanExpiry     string        `json:"planExpiry"`
+	Suspended      bool          `json:"suspended"`
+	CompFree       bool          `json:"compFree"` // admin-granted free access
+	PinHash        string        `json:"pinHash,omitempty"`
+	RecoveryHash   string        `json:"recoveryHash,omitempty"`
+	MustChangePass bool          `json:"mustChangePass,omitempty"`
+	WebAuthn       *WebAuthnCred `json:"webauthn,omitempty"`
+	Settings       UserSettings  `json:"settings"`
+	CreatedAt      string        `json:"createdAt"`
 }
 
 type Payment struct {
@@ -130,51 +130,53 @@ type Output struct {
 }
 
 type Job struct {
-	ID          int       `json:"id"`
-	UserID      int       `json:"userId"`
-	SourceType  string    `json:"sourceType"` // url, file
-	Source      string    `json:"source"`
-	Title       string    `json:"title"`
-	Platform    string    `json:"platform"`
-	Mode        string    `json:"mode"` // reels, story
-	Aspect      string    `json:"aspect"`
-	Quality     int       `json:"quality"`
-	ReelLen     int       `json:"reelLen"`
-	ReelCount   int       `json:"reelCount"`
-	StoryMins   int       `json:"storyMins"`
-	Fit         string    `json:"fit"` // crop, blurpad
-	CropX       string    `json:"cropX"`
-	MusicFile   string    `json:"musicFile,omitempty"`
-	MusicVol    float64   `json:"musicVol"`
-	KeepAudio   bool      `json:"keepAudio"`
-	LogoFile    string    `json:"logoFile,omitempty"`
-	LogoPos     string    `json:"logoPos"`
-	LogoSize    int       `json:"logoSize"`
-	LogoOpacity float64   `json:"logoOpacity"`
-	TextOverlay string    `json:"textOverlay,omitempty"`
-	TextPos     string    `json:"textPos"`
-	LiveMinutes int       `json:"liveMinutes"`
-	Eco         bool      `json:"eco"`
-	Subtitles   bool      `json:"subtitles"`
-	SubLang     string    `json:"subLang"`
-	SubFile     string    `json:"subFile,omitempty"`
-	Transcript  string    `json:"transcript,omitempty"`
-	Speed       float64   `json:"speed"`
-	Zoom        bool      `json:"zoom"`
-	Enhance     bool      `json:"enhance"`
-	Fade        bool      `json:"fade"`
-	SilenceCut  bool      `json:"silenceCut"`
-	Status      string    `json:"status"` // queued, downloading, analyzing, rendering, done, error, cancelled
-	Stage       string    `json:"stage"`
-	Progress    float64   `json:"progress"`
-	Error       string    `json:"error,omitempty"`
-	Duration    float64   `json:"duration"`
-	Energy      []float64 `json:"energy,omitempty"`
-	Scenes      []float64 `json:"scenes,omitempty"`
-	OutputDir   string    `json:"outputDir,omitempty"`
-	Outputs     []Output  `json:"outputs,omitempty"`
-	CreatedAt   string    `json:"createdAt"`
-	FinishedAt  string    `json:"finishedAt,omitempty"`
+	ID           int       `json:"id"`
+	UserID       int       `json:"userId"`
+	SourceType   string    `json:"sourceType"` // url, file
+	Source       string    `json:"source"`
+	Title        string    `json:"title"`
+	Platform     string    `json:"platform"`
+	Mode         string    `json:"mode"` // reels, story
+	Aspect       string    `json:"aspect"`
+	Quality      int       `json:"quality"`
+	ReelLen      int       `json:"reelLen"`
+	ReelCount    int       `json:"reelCount"`
+	StoryMins    int       `json:"storyMins"`
+	Fit          string    `json:"fit"` // crop, blurpad
+	CropX        string    `json:"cropX"`
+	MusicFile    string    `json:"musicFile,omitempty"`
+	MusicVol     float64   `json:"musicVol"`
+	KeepAudio    bool      `json:"keepAudio"`
+	LogoFile     string    `json:"logoFile,omitempty"`
+	LogoPos      string    `json:"logoPos"`
+	LogoSize     int       `json:"logoSize"`
+	LogoOpacity  float64   `json:"logoOpacity"`
+	TextOverlay  string    `json:"textOverlay,omitempty"`
+	TextPos      string    `json:"textPos"`
+	LiveMinutes  int       `json:"liveMinutes"`
+	Eco          bool      `json:"eco"`
+	Subtitles    bool      `json:"subtitles"`
+	SubLang      string    `json:"subLang"`
+	SubFile      string    `json:"subFile,omitempty"`
+	Transcript   string    `json:"transcript,omitempty"`
+	Speed        float64   `json:"speed"`
+	Zoom         bool      `json:"zoom"`
+	Enhance      bool      `json:"enhance"`
+	Fade         bool      `json:"fade"`
+	SilenceCut   bool      `json:"silenceCut"`
+	Status       string    `json:"status"` // queued, downloading, analyzing, rendering, done, error, cancelled
+	Stage        string    `json:"stage"`
+	Progress     float64   `json:"progress"`
+	Error        string    `json:"error,omitempty"`
+	Duration     float64   `json:"duration"`
+	Energy       []float64 `json:"energy,omitempty"`
+	Scenes       []float64 `json:"scenes,omitempty"`
+	OutputDir    string    `json:"outputDir,omitempty"`
+	OutputFolder string    `json:"outputFolder,omitempty"` // per-job save folder override
+	CropFrac     []float64 `json:"cropFrac,omitempty"`     // detected picture area inside black bars
+	Outputs      []Output  `json:"outputs,omitempty"`
+	CreatedAt    string    `json:"createdAt"`
+	FinishedAt   string    `json:"finishedAt,omitempty"`
 }
 
 type Notif struct {
@@ -215,29 +217,29 @@ type Brand struct {
 }
 
 type GlobalSettings struct {
-	BkashNumber string `json:"bkashNumber"`
-	NagadNumber string `json:"nagadNumber"`
-	StripeLink  string `json:"stripeLink"`
-	ProPrice    int    `json:"proPrice"`
-	AgencyPrice int    `json:"agencyPrice"`
+	BkashNumber string                `json:"bkashNumber"`
+	NagadNumber string                `json:"nagadNumber"`
+	StripeLink  string                `json:"stripeLink"`
+	ProPrice    int                   `json:"proPrice"`
+	AgencyPrice int                   `json:"agencyPrice"`
 	SyncFolder  string                `json:"syncFolder"`
 	Plans       map[string]PlanConfig `json:"plans,omitempty"`
 }
 
 type Store struct {
-	Users       []User         `json:"users"`
-	Payments    []Payment      `json:"payments"`
-	Jobs        []Job          `json:"jobs"`
-	Notifs      []Notif        `json:"notifs"`
-	Publish     []PublishItem  `json:"publish"`
-	Brands      []Brand        `json:"brands"`
-	PendingLinks []string      `json:"pendingLinks"`
-	Settings    GlobalSettings `json:"settings"`
-	NextUserID  int            `json:"nextUserId"`
-	NextJobID   int            `json:"nextJobId"`
-	NextPayID   int            `json:"nextPayId"`
-	NextNotifID int            `json:"nextNotifId"`
-	NextPubID   int            `json:"nextPubId"`
+	Users        []User         `json:"users"`
+	Payments     []Payment      `json:"payments"`
+	Jobs         []Job          `json:"jobs"`
+	Notifs       []Notif        `json:"notifs"`
+	Publish      []PublishItem  `json:"publish"`
+	Brands       []Brand        `json:"brands"`
+	PendingLinks []string       `json:"pendingLinks"`
+	Settings     GlobalSettings `json:"settings"`
+	NextUserID   int            `json:"nextUserId"`
+	NextJobID    int            `json:"nextJobId"`
+	NextPayID    int            `json:"nextPayId"`
+	NextNotifID  int            `json:"nextNotifId"`
+	NextPubID    int            `json:"nextPubId"`
 }
 
 // ---------- crypto / store ----------
@@ -698,6 +700,7 @@ func main() {
 	mux.HandleFunc("POST /api/settings/pick-folder", handlePickFolder)
 	mux.HandleFunc("POST /api/ext/open-page", handleOpenExtPage)
 	mux.HandleFunc("POST /api/settings/open-folder", handleOpenOutputFolder)
+	mux.HandleFunc("POST /api/jobs/{id}/outputs/{idx}/save", handleSaveOutputTo)
 	mux.HandleFunc("POST /api/pin/set", handlePinSet)
 	mux.HandleFunc("POST /api/pin/unlock", handlePinUnlock)
 	mux.HandleFunc("GET /api/notifications", handleNotifs)

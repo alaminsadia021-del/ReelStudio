@@ -3,11 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/draw"
 	"image/jpeg"
 	"image/png"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -296,9 +296,36 @@ func cleanTitle(title string) string {
 	return t
 }
 
-func generateCaptions(title, transcript, platform, label string) []string {
+// transcriptSlice returns the spoken text inside [start,end) from cues.
+func transcriptSlice(cues []Cue, start, end float64) string {
+	var parts []string
+	for _, c := range cues {
+		if c.End > start && c.Start < end {
+			parts = append(parts, c.Text)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+var captionHooks = []string{
+	"শেষ পর্যন্ত দেখুন, মিস করবেন না! 😍",
+	"এই দৃশ্যটা দেখে অবাক হবেন! 😲",
+	"মন ছুঁয়ে যাওয়া মুহূর্ত ❤️",
+	"কী হলো এরপর? দেখুন! 👀",
+	"এমন দৃশ্য বারবার দেখতে ইচ্ছে করে 🔥",
+	"আপনার মতামত জানান কমেন্টে! 💬",
+	"শেয়ার করুন প্রিয়জনদের সাথে 🤝",
+	"আজকের সেরা মুহূর্ত ✨",
+	"এই অংশটা সবার দেখা উচিত! 🙌",
+	"চোখ সরানো যাচ্ছে না! 😮",
+}
+
+// generateCaptions builds 3 caption variants from THIS output's own
+// transcript slice. The seed rotates hooks/keywords/templates so every
+// "AI ক্যাপশন বানাও" click produces fresh variants.
+func generateCaptions(title, transcript, platform, label string, seed int64) []string {
 	ct := cleanTitle(title)
-	kws := extractKeywords(title+" "+transcript, 5)
+	kws := extractKeywords(title+" "+transcript, 8)
 	tags := []string{"#reels", "#viral", "#trending", "#bangla"}
 	switch platform {
 	case "YouTube":
@@ -319,16 +346,51 @@ func generateCaptions(title, transcript, platform, label string) []string {
 			uniq = append(uniq, t)
 		}
 	}
+	// rotate tag order by seed so variants differ between clicks
+	if len(uniq) > 4 {
+		rot := int(seed % int64(len(uniq)))
+		if rot < 0 {
+			rot = -rot
+		}
+		uniq = append(uniq[rot:], uniq[:rot]...)
+	}
 	tagStr := strings.Join(uniq, " ")
-	kwLine := ""
-	if len(kws) >= 2 {
-		kwLine = fmt.Sprintf("\n%s · %s", kws[0], kws[1])
+	kwLine := func(off int) string {
+		if len(kws) < 2 {
+			return ""
+		}
+		a := kws[off%len(kws)]
+		b := kws[(off+1)%len(kws)]
+		return fmt.Sprintf("\n%s · %s", a, b)
 	}
-	return []string{
-		fmt.Sprintf("🔥 %s\nশেষ পর্যন্ত দেখুন, মিস করবেন না! 😍%s\n\n%s", ct, kwLine, tagStr),
-		fmt.Sprintf("আপনার মতে কেমন হলো? 🤔 কমেন্টে জানান!\n%s\n\n%s", ct, tagStr),
-		fmt.Sprintf("✨ %s\n%s\n\n%s", ct, label, tagStr),
+	hook := func(off int) string {
+		idx := (int(seed) + off) % len(captionHooks)
+		if idx < 0 {
+			idx = -idx
+		}
+		return captionHooks[idx]
 	}
+	templates := []func(int) string{
+		func(i int) string { return fmt.Sprintf("🔥 %s\n%s%s\n\n%s", ct, hook(i), kwLine(i), tagStr) },
+		func(i int) string {
+			return fmt.Sprintf("আপনার মতে কেমন হলো? 🤔 কমেন্টে জানান!\n%s%s\n\n%s", ct, kwLine(i+1), tagStr)
+		},
+		func(i int) string { return fmt.Sprintf("✨ %s\n%s\n%s\n\n%s", ct, label, hook(i+2), tagStr) },
+		func(i int) string { return fmt.Sprintf("%s\n%s%s\n\n%s", hook(i+3), ct, kwLine(i+2), tagStr) },
+		func(i int) string { return fmt.Sprintf("🎬 %s\n%s\n\n%s", ct, hook(i+4), tagStr) },
+		func(i int) string { return fmt.Sprintf("💥 %s%s\n%s\n\n%s", ct, kwLine(i+3), hook(i+5), tagStr) },
+	}
+	var out []string
+	used := map[string]bool{}
+	for k := 0; len(out) < 3 && k < 12; k++ {
+		t := templates[(int(seed)+k*2)%len(templates)]
+		c := t(k)
+		if !used[c] {
+			used[c] = true
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func handleCaptions(w http.ResponseWriter, r *http.Request) {
@@ -354,10 +416,15 @@ func handleCaptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	label := ""
+	slice := j.Transcript
 	if req.Idx >= 0 && req.Idx < len(j.Outputs) {
 		label = j.Outputs[req.Idx].Label
+		if s := transcriptSlice(loadCues(id), j.Outputs[req.Idx].Start, j.Outputs[req.Idx].End); s != "" {
+			slice = s
+		}
 	}
-	caps := generateCaptions(j.Title, j.Transcript, j.Platform, label)
+	seed := time.Now().UnixNano() + int64(req.Idx*7919)
+	caps := generateCaptions(j.Title, slice, j.Platform, label, seed)
 	storeMu.Unlock()
 	writeJSON(w, 200, map[string]any{"captions": caps})
 }

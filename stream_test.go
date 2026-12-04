@@ -60,12 +60,12 @@ func TestWindowScorePrefersSpeech(t *testing.T) {
 	}
 	norm := energyNorm(db)
 	sn := energyNorm(speech)
-	music := windowScore(db, speech, nil, 5, 40, norm, sn)
-	dialogue := windowScore(db, speech, nil, 65, 40, norm, sn)
+	music := windowScore(db, speech, nil, 5, 40, norm, sn, nil)
+	dialogue := windowScore(db, speech, nil, 65, 40, norm, sn, nil)
 	if dialogue <= music {
 		t.Errorf("dialogue window %.2f should beat music window %.2f", dialogue, music)
 	}
-	segs := pickReelSegments(db, speech, nil, 120, 30, 1)
+	segs := pickReelSegments(db, speech, nil, 120, 30, 1, nil)
 	if len(segs) != 1 || segs[0].Start < 55 {
 		t.Errorf("picker should choose the dialogue half, got %+v", segs)
 	}
@@ -89,7 +89,7 @@ func TestPickStoryChapters(t *testing.T) {
 			speech[i] = -18
 		}
 	}
-	segs := pickStorySegments(db, speech, nil, dur, 35, chapters)
+	segs := pickStorySegments(db, speech, nil, dur, 35, chapters, nil)
 	if len(segs) != 6 {
 		t.Fatalf("want 6 chapter segments, got %d", len(segs))
 	}
@@ -124,7 +124,7 @@ func TestPickerQualityFloor(t *testing.T) {
 		db[i] = -6
 		speech[i] = -50
 	}
-	segs := pickReelSegments(db, speech, nil, 180, 20, 12)
+	segs := pickReelSegments(db, speech, nil, 180, 20, 12, nil)
 	if len(segs) != 3 {
 		t.Fatalf("want exactly the 3 dialogue reels, got %d: %+v", len(segs), segs)
 	}
@@ -132,5 +132,114 @@ func TestPickerQualityFloor(t *testing.T) {
 		if s.Start >= 60 && s.Start < 90 {
 			t.Errorf("music zone picked: %+v", s)
 		}
+	}
+}
+
+func TestParseCropDetect(t *testing.T) {
+	stderr := "Stream #0:0: Video: h264, yuv420p, 640x360 [SAR 1:1 DAR 16:9], 25 fps\n" +
+		"[Parsed_cropdetect_0] x1:0 x2:639 y1:45 y2:314 w:640 h:270 x:0 y:45 crop=640:270:0:45\n" +
+		"[Parsed_cropdetect_0] x1:0 x2:639 y1:45 y2:314 w:640 h:270 x:0 y:45 crop=640:270:0:45\n"
+	cf, ok := parseCropDetect(stderr)
+	if !ok {
+		t.Fatal("parse failed")
+	}
+	if cf.H < 0.74 || cf.H > 0.76 || cf.Y < 0.12 || cf.Y > 0.13 {
+		t.Errorf("unexpected frac: %+v", cf)
+	}
+}
+
+func TestBlockedWindowScoresZero(t *testing.T) {
+	db := make([]float64, 122)
+	speech := make([]float64, 122)
+	for i := range db {
+		db[i] = -20
+		speech[i] = -18
+	}
+	blocked := []timeRange{{0, 30}}
+	norm := energyNorm(db)
+	sn := energyNormP(speech, 0.75)
+	if s := windowScore(db, speech, nil, 5, 20, norm, sn, blocked); s > 0.01 {
+		t.Errorf("blocked window scored %v", s)
+	}
+	if s := windowScore(db, speech, nil, 60, 20, norm, sn, blocked); s < 1 {
+		t.Errorf("free window scored %v", s)
+	}
+}
+
+func TestRefineSegmentEndsAtSilence(t *testing.T) {
+	db := make([]float64, 122)
+	for i := range db {
+		db[i] = -20
+	}
+	for i := 52; i < 60; i++ {
+		db[i] = -60 // silence dip after dialogue ending ~52
+	}
+	seg := refineSegment(segment{Start: 35, End: 50}, db, nil, 120)
+	if seg.End < 51 || seg.End > 54 {
+		t.Errorf("end should extend to silence dip ~52.4, got %v", seg.End)
+	}
+}
+
+func TestStorySkipsIntroChapter(t *testing.T) {
+	dur := 240.0
+	db := make([]float64, 242)
+	speech := make([]float64, 242)
+	for i := range db {
+		db[i] = -60
+		speech[i] = -70
+	}
+	// intro 0-30: loud music, no speech band
+	for i := 0; i < 30; i++ {
+		db[i] = -10
+		speech[i] = -55
+	}
+	for _, z := range [][2]int{{50, 80}, {120, 150}, {190, 220}} {
+		for i := z[0]; i < z[1]; i++ {
+			db[i] = -20
+			speech[i] = -18
+		}
+	}
+	blocked := edgeSpeechRanges(db, speech, dur)
+	segs := pickStorySegments(db, speech, nil, dur, 2, nil, blocked)
+	for _, s := range segs {
+		if s.Start < 30 {
+			t.Errorf("story segment starts in intro: %+v", s)
+		}
+	}
+	if len(segs) == 0 {
+		t.Fatal("no segments")
+	}
+}
+
+func TestCaptionsVaryBySeed(t *testing.T) {
+	a := generateCaptions("নাটক টেস্ট", "প্রেম ভালোবাসা গল্প", "YouTube", "রিলস 1", 111)
+	b := generateCaptions("নাটক টেস্ট", "প্রেম ভালোবাসা গল্প", "YouTube", "রিলস 1", 999999)
+	if len(a) != 3 || len(b) != 3 {
+		t.Fatalf("want 3 variants each, got %d/%d", len(a), len(b))
+	}
+	same := true
+	for i := range a {
+		if a[i] != b[i] {
+			same = false
+		}
+	}
+	if same {
+		t.Error("captions identical across seeds")
+	}
+}
+
+func TestEdgeSpeechRanges(t *testing.T) {
+	db := make([]float64, 182)
+	speech := make([]float64, 182)
+	for i := range db {
+		db[i] = -15
+		speech[i] = -60
+	}
+	for i := 25; i < 160; i++ {
+		speech[i] = -16
+	}
+	ranges := edgeSpeechRanges(db, speech, 180)
+	if len(ranges) != 2 || ranges[0].Start != 0 || ranges[1].End != 180 {
+		t.Errorf("unexpected ranges: %+v", ranges)
 	}
 }

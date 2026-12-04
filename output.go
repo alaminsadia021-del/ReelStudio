@@ -7,6 +7,7 @@ package main
 // downloads or thumbnails of older jobs.
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -114,7 +115,89 @@ func handleOpenOutputFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := outputRootFor(u)
+	var req struct {
+		Folder string `json:"folder"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err == nil && req.Folder != "" {
+		if norm, nerr := normalizeOutputPath(req.Folder); nerr == nil && norm != "" {
+			dir = norm
+		}
+	}
 	_ = os.MkdirAll(dir, 0o755)
 	openFolderPath(dir)
 	writeJSON(w, 200, map[string]any{"ok": true, "path": dir})
+}
+
+// handleSaveOutputTo copies a finished output into a folder the user
+// picks at download time (any drive/folder).
+func handleSaveOutputTo(w http.ResponseWriter, r *http.Request) {
+	u := authUser(r)
+	if u == nil {
+		writeErr(w, 401, "লগইন করুন")
+		return
+	}
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	idx, _ := strconv.Atoi(r.PathValue("idx"))
+	var req struct {
+		Folder string `json:"folder"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, 400, "ভুল তথ্য")
+		return
+	}
+	folder, err := normalizeOutputPath(req.Folder)
+	if err != nil || folder == "" {
+		writeErr(w, 400, "সঠিক ফোল্ডারের পথ দিন (যেমন D:\\Videos)")
+		return
+	}
+	storeMu.Lock()
+	j := findJob(id)
+	if j == nil || !jobVisible(u, j) || idx < 0 || idx >= len(j.Outputs) {
+		storeMu.Unlock()
+		writeErr(w, 404, "ভিডিও পাওয়া যায়নি")
+		return
+	}
+	srcFile := j.Outputs[idx].File
+	title := cleanTitle(j.Title)
+	label := j.Outputs[idx].Label
+	storeMu.Unlock()
+	if err := ensureWritableDir(folder); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	base := sanitizeFileName(title + " - " + label)
+	if base == "" {
+		base = "ReelStudio-video"
+	}
+	dest := filepath.Join(folder, base+".mp4")
+	for n := 2; ; n++ {
+		if _, err := os.Stat(dest); os.IsNotExist(err) {
+			break
+		}
+		dest = filepath.Join(folder, fmt.Sprintf("%s (%d).mp4", base, n))
+	}
+	if err := copyFile(srcFile, dest); err != nil {
+		writeErr(w, 500, "সেভ করা যায়নি — ফোল্ডারটি ঠিক আছে কিনা দেখুন")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "path": dest, "folder": folder})
+}
+
+func sanitizeFileName(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == ' ', r == '-', r == '_', r == '.':
+			b.WriteRune(r)
+		case r > 127: // keep Bengali etc.
+			b.WriteRune(r)
+		default:
+			b.WriteRune(' ')
+		}
+	}
+	out := strings.Join(strings.Fields(b.String()), " ")
+	if len([]rune(out)) > 80 {
+		out = string([]rune(out)[:80])
+	}
+	return strings.TrimSpace(out)
 }

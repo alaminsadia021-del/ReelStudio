@@ -31,7 +31,7 @@ func TestParseSubtitlesVTT(t *testing.T) {
 }
 
 func TestGenerateCaptions(t *testing.T) {
-	caps := generateCaptions("গল্পটা প্রেমের | New Natok 2026", "প্রেম ভালোবাসা প্রেম গল্প", "YouTube", "রিলস 1")
+	caps := generateCaptions("গল্পটা প্রেমের | New Natok 2026", "প্রেম ভালোবাসা প্রেম গল্প", "YouTube", "রিলস 1", 42)
 	if len(caps) != 3 {
 		t.Fatalf("want 3 captions, got %d", len(caps))
 	}
