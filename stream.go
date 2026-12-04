@@ -588,9 +588,15 @@ func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, j
 		vStart = start - 1
 	}
 	vLen := length + (start - vStart)
-	sceneFile := filepath.Join(jobDir, fmt.Sprintf("an-%d-scenes.txt", idx))
-	energyFile := filepath.Join(jobDir, fmt.Sprintf("an-%d-energy.txt", idx))
-	speechFile := filepath.Join(jobDir, fmt.Sprintf("an-%d-speech.txt", idx))
+	// Bare filenames + ffmpeg working directory = jobDir. Absolute paths
+	// carry a Windows drive-letter colon that breaks ffmpeg's filter
+	// parser ("Invalid argument"), so never put them in filter args.
+	sceneName := fmt.Sprintf("an-%d-scenes.txt", idx)
+	energyName := fmt.Sprintf("an-%d-energy.txt", idx)
+	speechName := fmt.Sprintf("an-%d-speech.txt", idx)
+	sceneFile := filepath.Join(jobDir, sceneName)
+	energyFile := filepath.Join(jobDir, energyName)
+	speechFile := filepath.Join(jobDir, speechName)
 	defer os.Remove(sceneFile)
 	defer os.Remove(energyFile)
 	defer os.Remove(speechFile)
@@ -625,23 +631,22 @@ func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, j
 		}
 	}
 	var fc strings.Builder
-	fmt.Fprintf(&fc, "[%d:v]fps=%d,scale=320:-2,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=%s[vout]", vIdx, fps, escFilterPath(sceneFile))
+	fmt.Fprintf(&fc, "[%d:v]fps=%d,scale=320:-2,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=%s[vout]", vIdx, fps, sceneName)
 	if ms.hasAudio {
 		fmt.Fprintf(&fc, ";[%d:a]asplit=2[ae][as]", aIdx)
-		fmt.Fprintf(&fc, ";[ae]aresample=8000,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=%s[aout]", escFilterPath(energyFile))
-		fmt.Fprintf(&fc, ";[as]aresample=8000,highpass=f=300,lowpass=f=3400,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=%s[sout]", escFilterPath(speechFile))
+		fmt.Fprintf(&fc, ";[ae]aresample=8000,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=%s[aout]", energyName)
+		fmt.Fprintf(&fc, ";[as]aresample=8000,highpass=f=300,lowpass=f=3400,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=%s[sout]", speechName)
 	}
 	args = append(args, "-filter_complex", fc.String(), "-map", "[vout]", "-f", "null", "-")
 	if ms.hasAudio {
 		args = append(args, "-map", "[aout]", "-f", "null", "-", "-map", "[sout]", "-f", "null", "-")
 	}
-	errText, err := runFFmpegProgress(ctx, length, args, onProgress)
+	errText, err := runFFmpegProgressDir(ctx, length, jobDir, args, onProgress)
 	if err != nil {
-		tail := errText
-		if len(tail) > 300 {
-			tail = tail[len(tail)-300:]
-		}
-		return res, fmt.Errorf("বিশ্লেষণ ব্যর্থ: %s", strings.TrimSpace(tail))
+		// keep the raw ffmpeg output in a log for support; the user sees
+		// a clean message, not a filter-graph dump
+		_ = os.WriteFile(filepath.Join(jobDir, "analysis-error.log"), []byte(errText), 0o644)
+		return res, fmt.Errorf("ভিডিও বিশ্লেষণ করা যায়নি — আবার চেষ্টা করুন")
 	}
 	read := func(p string) string {
 		b, _ := os.ReadFile(p)

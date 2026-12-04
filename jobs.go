@@ -1357,8 +1357,17 @@ func probeVideo(path string) (float64, bool) {
 }
 
 func runFFmpegProgress(ctx context.Context, dur float64, args []string, onProgress func(float64)) (string, error) {
+	return runFFmpegProgressDir(ctx, dur, "", args, onProgress)
+}
+
+// runFFmpegProgressDir runs ffmpeg with an optional working directory
+// (used so filter file= options can use bare relative filenames).
+func runFFmpegProgressDir(ctx context.Context, dur float64, dir string, args []string, onProgress func(float64)) (string, error) {
 	full := append([]string{"-progress", "pipe:1", "-nostats"}, args...)
 	cmd := exec.CommandContext(ctx, ffmpegPath, full...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
 	hideWindow(cmd)
 	var errBuf strings.Builder
 	cmd.Stderr = &errBuf
@@ -1911,13 +1920,6 @@ func dimsFor(aspect string, quality int) (int, int) {
 		}
 		return 480, 854
 	}
-}
-
-func escFilterPath(p string) string {
-	p = strings.ReplaceAll(p, "\\", "/")
-	p = strings.ReplaceAll(p, ":", "\\:")
-	p = strings.ReplaceAll(p, "'", "\\'")
-	return p
 }
 
 func logoOverlayXY(pos string) (string, string) {
