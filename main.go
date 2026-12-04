@@ -541,6 +541,16 @@ func platformOf(url string) string {
 // ---------- main ----------
 
 func findTool(name string) string {
+	if name == "ffmpeg" {
+		if p := os.Getenv("RS_FFMPEG"); p != "" {
+			return p
+		}
+	}
+	if name == "yt-dlp" {
+		if p := os.Getenv("RS_YTDLP"); p != "" {
+			return p
+		}
+	}
 	for _, cand := range []string{
 		filepath.Join(exeDir, name+".exe"),
 		filepath.Join(exeDir, name),
@@ -571,6 +581,9 @@ func openBrowser(url string) {
 }
 
 func openFolderPath(dir string) {
+	if runtime.GOOS == "android" {
+		return
+	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
@@ -622,7 +635,9 @@ func main() {
 		dataDir = filepath.Join(home, ".reelstudio")
 	}
 	jobsDir = filepath.Join(dataDir, "jobs")
-	if portable {
+	if envOut := os.Getenv("RS_OUTPUT_ROOT"); envOut != "" {
+		outputRoot = envOut
+	} else if portable {
 		outputRoot = filepath.Join(exeDir, "Videos")
 	} else {
 		outputRoot = filepath.Join(home, "Videos", "ReelStudio")

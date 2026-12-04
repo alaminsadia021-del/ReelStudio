@@ -1344,7 +1344,7 @@ func isNetworkError(msg string) bool {
 
 func downloadSource(ctx context.Context, job *Job, src string) error {
 	if ytdlpPath == "" {
-		return fmt.Errorf("ডাউনলোড ইঞ্জিন (yt-dlp) পাওয়া যায়নি — অ্যাপ আবার ইনস্টল করুন")
+		return downloadNative(ctx, job, src)
 	}
 	// fetch title first (fast)
 	setJobProgress(job.ID, "downloading", "ভিডিওর তথ্য নেওয়া হচ্ছে…", 2)
@@ -1439,6 +1439,14 @@ func downloadSource(ctx context.Context, job *Job, src string) error {
 func recordLive(ctx context.Context, job *Job, src string) error {
 	setJobProgress(job.ID, "downloading", fmt.Sprintf("লাইভ ভিডিও রেকর্ড হচ্ছে (%d মিনিট)…", job.LiveMinutes), 5)
 	// get direct stream URL
+	var streamURL string
+	if ytdlpPath == "" {
+		info, ierr := fetchStreamInfoNative(ctx, job.Source)
+		if ierr != nil {
+			return fmt.Errorf("লাইভ স্ট্রিম পাওয়া যায়নি — লাইভ চলছে কিনা দেখুন")
+		}
+		return recordLiveFromInfo(ctx, job, src, info)
+	}
 	cmd := exec.CommandContext(ctx, ytdlpPath, "--no-warnings", "--no-playlist", "-g", "-f", "b[height<=720]/b", job.Source)
 	hideWindow(cmd)
 	out, err := cmd.Output()
@@ -1446,7 +1454,7 @@ func recordLive(ctx context.Context, job *Job, src string) error {
 		return fmt.Errorf("লাইভ স্ট্রিম পাওয়া যায়নি — লাইভ চলছে কিনা দেখুন")
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	streamURL := strings.TrimSpace(lines[len(lines)-1])
+	streamURL = strings.TrimSpace(lines[len(lines)-1])
 	secs := job.LiveMinutes * 60
 	ff := exec.CommandContext(ctx, ffmpegPath, "-y", "-i", streamURL, "-t", strconv.Itoa(secs), "-c", "copy", src)
 	hideWindow(ff)

@@ -41,6 +41,7 @@ func probeEncoder() videoEncoder {
 		enc  videoEncoder
 		args []string
 	}{
+		{videoEncoder{"mediacodec", "GPU — ফোনের হার্ডওয়্যার এনকোডার"}, []string{"-c:v", "h264_mediacodec", "-b:v", "6M"}},
 		{videoEncoder{"nvenc", "GPU — NVIDIA NVENC"}, []string{"-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22", "-b:v", "0"}},
 		{videoEncoder{"qsv", "GPU — Intel QuickSync"}, []string{"-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22"}},
 		{videoEncoder{"amf", "GPU — AMD AMF"}, []string{"-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "22", "-qp_p", "22"}},
@@ -65,6 +66,17 @@ func probeEncoder() videoEncoder {
 func (e videoEncoder) args(crf int, preset, threads string) []string {
 	c := strconv.Itoa(crf)
 	switch e.name {
+	case "mediacodec":
+		br := "6M"
+		switch {
+		case crf <= 20:
+			br = "10M"
+		case crf <= 22:
+			br = "7M"
+		case crf >= 25:
+			br = "4M"
+		}
+		return []string{"-c:v", "h264_mediacodec", "-b:v", br}
 	case "nvenc":
 		return []string{"-c:v", "h264_nvenc", "-preset", "p4", "-cq", c, "-b:v", "0", "-profile:v", "high"}
 	case "qsv":

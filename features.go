@@ -119,7 +119,13 @@ func fetchSubtitles(ctx context.Context, job *Job) []Cue {
 		}
 		return nil
 	}
-	if job.SourceType != "url" || ytdlpPath == "" {
+	if job.SourceType != "url" {
+		return nil
+	}
+	if ytdlpPath == "" {
+		if isYouTubeURL(job.Source) {
+			return fetchYouTubeCaptions(ctx, job.Source, job.SubLang)
+		}
 		return nil
 	}
 	langs := "bn.*,en.*"
@@ -691,7 +697,7 @@ func handleEngineUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ytdlpPath == "" {
-		writeErr(w, 500, "yt-dlp ইঞ্জিন পাওয়া যায়নি")
+		writeErr(w, 500, "এই সংস্করণে ইঞ্জিন অ্যাপের সাথেই আপডেট হয় — আলাদা আপডেট লাগে না")
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)

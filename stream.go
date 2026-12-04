@@ -60,7 +60,16 @@ func (m *mediaSource) reconnectArgs() []string {
 	if !m.isStream() {
 		return nil
 	}
-	return []string{"-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-rw_timeout", "20000000"}
+	args := []string{"-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-rw_timeout", "20000000"}
+	// Android's bundled ffmpeg has no system CA store at the usual path;
+	// the shell app points RS_CA_FILE at a bundled CA bundle.
+	if ca := os.Getenv("RS_CA_FILE"); ca != "" {
+		args = append(args, "-ca_file", ca)
+	}
+	if px := os.Getenv("RS_HTTP_PROXY"); px != "" {
+		args = append(args, "-http_proxy", px)
+	}
+	return args
 }
 
 // inputArgs builds ffmpeg input arguments for [start, start+length).
@@ -153,7 +162,7 @@ type streamInfo struct {
 
 func fetchStreamInfo(ctx context.Context, url string) (*streamInfo, error) {
 	if ytdlpPath == "" {
-		return nil, fmt.Errorf("yt-dlp নেই")
+		return fetchStreamInfoNative(ctx, url)
 	}
 	cmd := exec.CommandContext(ctx, ytdlpPath, "--no-warnings", "--no-playlist", "-j", url)
 	hideWindow(cmd)
