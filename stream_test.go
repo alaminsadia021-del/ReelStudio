@@ -243,3 +243,65 @@ func TestEdgeSpeechRanges(t *testing.T) {
 		t.Errorf("unexpected ranges: %+v", ranges)
 	}
 }
+
+func TestMergeChunkAnalysis(t *testing.T) {
+	mk := func(start float64, eVal float64) chunkAnalysis {
+		e := make([]float64, 122)
+		s := make([]float64, 122)
+		for i := range e {
+			e[i] = eVal
+			s[i] = eVal - 2
+		}
+		return chunkAnalysis{start: start, energy: e, speech: s}
+	}
+	c1 := mk(0, -20)
+	c2 := mk(120, -30)
+	// scene scores: strong cuts at 30 and 150, overlap dup at 119.8/120.1
+	c1.scenes = []sceneScore{{10, 0.05}, {30, 0.9}, {119.8, 0.8}}
+	c2.scenes = []sceneScore{{120.1, 0.85}, {150, 0.95}}
+	// background noise scores so threshold behaves
+	for i := 0; i < 40; i++ {
+		c1.scenes = append(c1.scenes, sceneScore{float64(i * 3), 0.02})
+		c2.scenes = append(c2.scenes, sceneScore{120 + float64(i*3), 0.02})
+	}
+	scenes, energy, speech := mergeChunkAnalysis([]chunkAnalysis{c1, c2}, 240, true)
+	if energy[10] != -20 || energy[200] != -30 {
+		t.Errorf("energy merge wrong: %v %v", energy[10], energy[200])
+	}
+	if speech[130] != -32 {
+		t.Errorf("speech merge wrong: %v", speech[130])
+	}
+	found := map[int]bool{}
+	for _, s := range scenes {
+		found[int(s)] = true
+	}
+	if !found[30] || !found[150] {
+		t.Errorf("expected cuts at 30 and 150, got %v", scenes)
+	}
+	// overlap dup should collapse to one cut near 120
+	n120 := 0
+	for _, s := range scenes {
+		if s > 118 && s < 122 {
+			n120++
+		}
+	}
+	if n120 > 1 {
+		t.Errorf("overlap dup not deduped: %v", scenes)
+	}
+}
+
+func TestAnalysisFormatsAltPrefersPair(t *testing.T) {
+	info := &streamInfo{Formats: []ytFormat{
+		{URL: "https://x/combined18", Height: 360, VCodec: "avc1", ACodec: "mp4a", Protocol: "https"},
+		{URL: "https://x/v134", Height: 360, VCodec: "avc1", ACodec: "none", Protocol: "https"},
+		{URL: "https://x/a140", ACodec: "mp4a", VCodec: "none", ABR: 128, Protocol: "https"},
+	}}
+	v, a := info.analysisFormats()
+	if v != "https://x/combined18" || a != "" {
+		t.Errorf("primary should pick combined, got %q %q", v, a)
+	}
+	v, a = info.analysisFormatsAlt(true)
+	if v != "https://x/v134" || a != "https://x/a140" {
+		t.Errorf("alt should pick pair, got %q %q", v, a)
+	}
+}

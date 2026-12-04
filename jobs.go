@@ -827,23 +827,58 @@ func processJob(job Job) {
 		analyzeLabel = "সরাসরি স্ট্রিম থেকে AI বিশ্লেষণ হচ্ছে (ডাউনলোড ছাড়াই)…"
 	}
 	setJobProgress(job.ID, "analyzing", analyzeLabel, 8)
-	scenes, energyDB, speechDB, anErr := analyzeMedia(ctx, ms, dur, jobDir, func(p float64) {
+	anWorkers := 4
+	if job.Eco {
+		anWorkers = 2
+	}
+	setStreamed := func(v bool) {
+		storeMu.Lock()
+		if j := findJob(job.ID); j != nil {
+			j.Streamed = v
+			saveStoreLocked()
+		}
+		storeMu.Unlock()
+		job.Streamed = v
+	}
+	setStreamed(streamMode)
+	scenes, energyDB, speechDB, anErr := analyzeMedia(ctx, ms, dur, jobDir, anWorkers, func(p float64) {
 		setJobProgress(job.ID, "analyzing", analyzeLabel, 8+p*0.42)
 	})
 	if cancelled() {
 		return
 	}
-	if streamMode && (anErr != nil || (len(scenes) == 0 && energyAllFlat(energyDB))) {
+	streamFailed := func() bool {
+		return anErr != nil || (len(scenes) == 0 && energyAllFlat(energyDB))
+	}
+	if streamMode && streamFailed() {
+		// retry once with fresh stream URLs and the alternate format
+		// family (some progressive formats are unreadable by ffmpeg)
+		setJobProgress(job.ID, "analyzing", "স্ট্রিম আবার চেষ্টা করা হচ্ছে…", 10)
+		if info2, ferr := fetchStreamInfo(ctx, job.Source); ferr == nil {
+			if ams2 := info2.analysisSourceAlt(true); ams2 != nil {
+				sInfo = info2
+				ms = ams2
+				scenes, energyDB, speechDB, anErr = analyzeMedia(ctx, ms, dur, jobDir, anWorkers, func(p float64) {
+					setJobProgress(job.ID, "analyzing", analyzeLabel, 8+p*0.42)
+				})
+				if cancelled() {
+					return
+				}
+			}
+		}
+	}
+	if streamMode && streamFailed() {
 		// streaming analysis failed — fall back to download + local analysis
 		setJobProgress(job.ID, "downloading", "সরাসরি স্ট্রিমে সমস্যা — ডাউনলোড করে করা হচ্ছে…", 12)
 		if !downloadToFile() {
 			return
 		}
+		setStreamed(false)
 		if dur <= 0 {
 			fail("ভিডিও পড়া যায়নি — ফাইল/লিংক ঠিক আছে কিনা দেখুন")
 			return
 		}
-		scenes, energyDB, speechDB, anErr = analyzeMedia(ctx, ms, dur, jobDir, func(p float64) {
+		scenes, energyDB, speechDB, anErr = analyzeMedia(ctx, ms, dur, jobDir, anWorkers, func(p float64) {
 			setJobProgress(job.ID, "analyzing", "ভিডিও বিশ্লেষণ হচ্ছে (সিন + সংলাপ খোঁজা হচ্ছে)…", 15+p*0.4)
 		})
 		if cancelled() {

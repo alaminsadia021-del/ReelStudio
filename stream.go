@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -57,7 +58,7 @@ func (m *mediaSource) reconnectArgs() []string {
 	if !m.isStream() {
 		return nil
 	}
-	return []string{"-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"}
+	return []string{"-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-rw_timeout", "20000000"}
 }
 
 // inputArgs builds ffmpeg input arguments for [start, start+length).
@@ -191,8 +192,14 @@ func fetchStreamInfo(ctx context.Context, url string) (*streamInfo, error) {
 }
 
 // analysisFormats picks a light stream for analysis: combined ≤360p if
-// available, else the smallest video + a light audio track.
+// available, else the smallest video + a light audio track. With alt=true
+// the preference flips (separate pair first) — used when the first choice
+// proves unreadable by ffmpeg (e.g. some YouTube progressive formats).
 func (info *streamInfo) analysisFormats() (string, string) {
+	return info.analysisFormatsAlt(false)
+}
+
+func (info *streamInfo) analysisFormatsAlt(alt bool) (string, string) {
 	var combined, videos, audios []ytFormat
 	for _, f := range info.Formats {
 		switch {
@@ -204,7 +211,10 @@ func (info *streamInfo) analysisFormats() (string, string) {
 			audios = append(audios, f)
 		}
 	}
-	if len(combined) > 0 {
+	pickCombined := func() (string, bool) {
+		if len(combined) == 0 {
+			return "", false
+		}
 		sort.Slice(combined, func(i, j int) bool { return combined[i].Height < combined[j].Height })
 		best := combined[0]
 		for _, f := range combined {
@@ -212,7 +222,12 @@ func (info *streamInfo) analysisFormats() (string, string) {
 				best = f
 			}
 		}
-		return best.URL, ""
+		return best.URL, true
+	}
+	if !alt {
+		if u, ok := pickCombined(); ok {
+			return u, ""
+		}
 	}
 	if len(videos) == 0 {
 		return "", ""
@@ -242,6 +257,12 @@ func (info *streamInfo) analysisFormats() (string, string) {
 				a = f.URL
 			}
 		}
+	}
+	if a != "" || !alt {
+		return v.URL, a
+	}
+	if u, ok := pickCombined(); ok {
+		return u, ""
 	}
 	return v.URL, a
 }
@@ -332,7 +353,11 @@ func probeStreamDuration(info *streamInfo) (float64, bool) {
 }
 
 func (info *streamInfo) analysisSource() *mediaSource {
-	v, a := info.analysisFormats()
+	return info.analysisSourceAlt(false)
+}
+
+func (info *streamInfo) analysisSourceAlt(alt bool) *mediaSource {
+	v, a := info.analysisFormatsAlt(alt)
 	if v == "" {
 		return nil
 	}
@@ -349,12 +374,15 @@ func (info *streamInfo) renderSource(quality int) *mediaSource {
 
 // ---------- one-pass analysis ----------
 
-func parseSceneMetadata(content string, dur float64) []float64 {
-	type scored struct {
-		t     float64
-		score float64
-	}
-	var all []scored
+type sceneScore struct {
+	t     float64
+	score float64
+}
+
+// parseSceneScores reads ffmpeg scene-score metadata; offset shifts the
+// chunk-local timestamps to absolute timeline seconds.
+func parseSceneScores(content string, offset float64) []sceneScore {
+	var all []sceneScore
 	var curT float64
 	frameRe := regexp.MustCompile(`pts_time:([0-9.]+)`)
 	for _, line := range strings.Split(content, "\n") {
@@ -364,13 +392,20 @@ func parseSceneMetadata(content string, dur float64) []float64 {
 			}
 		} else if strings.HasPrefix(line, "lavfi.scene_score=") {
 			if v, err := strconv.ParseFloat(strings.TrimPrefix(line, "lavfi.scene_score="), 64); err == nil {
-				all = append(all, scored{curT, v})
+				all = append(all, sceneScore{offset + curT, v})
 			}
 		}
 	}
+	return all
+}
+
+// pickSceneCuts thresholds raw scene scores into cut times (adaptive:
+// mean+3σ, clamped), keeping local maxima at least 1s apart.
+func pickSceneCuts(all []sceneScore, dur float64) []float64 {
 	if len(all) == 0 {
 		return nil
 	}
+	sort.Slice(all, func(i, j int) bool { return all[i].t < all[j].t })
 	var mean, sq float64
 	for _, s := range all {
 		mean += s.score
@@ -407,13 +442,18 @@ func parseSceneMetadata(content string, dur float64) []float64 {
 	return cuts
 }
 
-func parseEnergyMetadata(content string, dur float64) []float64 {
-	nSecs := int(dur) + 2
-	if nSecs < 2 {
-		nSecs = 2
+func parseSceneMetadata(content string, dur float64) []float64 {
+	return pickSceneCuts(parseSceneScores(content, 0), dur)
+}
+
+// parseEnergyWindow parses astats RMS metadata for one chunk into
+// per-second values aligned to the chunk start (index 0 = first second).
+func parseEnergyWindow(content string, spanSecs int) []float64 {
+	if spanSecs < 2 {
+		spanSecs = 2
 	}
-	sumLin := make([]float64, nSecs)
-	count := make([]int, nSecs)
+	sumLin := make([]float64, spanSecs)
+	count := make([]int, spanSecs)
 	var curT float64
 	frameRe := regexp.MustCompile(`pts_time:([0-9.]+)`)
 	for _, line := range strings.Split(content, "\n") {
@@ -436,15 +476,15 @@ func parseEnergyMetadata(content string, dur float64) []float64 {
 				db = 0
 			}
 			sec := int(curT)
-			if sec >= 0 && sec < nSecs {
+			if sec >= 0 && sec < spanSecs {
 				sumLin[sec] += math.Pow(10, db/10)
 				count[sec]++
 			}
 		}
 	}
-	vals := make([]float64, nSecs)
+	vals := make([]float64, spanSecs)
 	last := -70.0
-	for i := 0; i < nSecs; i++ {
+	for i := 0; i < spanSecs; i++ {
 		if count[i] > 0 {
 			avg := sumLin[i] / float64(count[i])
 			if avg > 0 {
@@ -456,24 +496,136 @@ func parseEnergyMetadata(content string, dur float64) []float64 {
 	return vals
 }
 
-// analyzeMedia runs ONE ffmpeg pass producing scene cuts, per-second
-// broadband energy and per-second speech-band (300–3400 Hz) energy.
-func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir string, onProgress func(float64)) ([]float64, []float64, []float64, error) {
-	fps := 2
-	if dur > 3600 {
-		fps = 1
+func parseEnergyMetadata(content string, dur float64) []float64 {
+	return parseEnergyWindow(content, int(dur)+2)
+}
+
+// ---------- chunked analysis ----------
+//
+// Analysis runs in 120-second chunks fetched with input seeking. For
+// streams each chunk becomes HTTP range requests — YouTube throttles (and
+// sometimes blocks) one long sequential read, which used to make the
+// single-pass analysis fail and fall back to downloading. Chunks also run
+// in parallel, so analysis is several times faster than before.
+
+type chunkAnalysis struct {
+	start  float64
+	scenes []sceneScore
+	energy []float64 // per-second, aligned to int(start)
+	speech []float64
+}
+
+// mergeChunkAnalysis stitches chunk results into full-timeline arrays.
+func mergeChunkAnalysis(chunks []chunkAnalysis, dur float64, hasAudio bool) ([]float64, []float64, []float64) {
+	nSecs := int(dur) + 2
+	if nSecs < 2 {
+		nSecs = 2
 	}
-	sceneFile := filepath.Join(jobDir, "an-scenes.txt")
-	energyFile := filepath.Join(jobDir, "an-energy.txt")
-	speechFile := filepath.Join(jobDir, "an-speech.txt")
+	energy := make([]float64, nSecs)
+	speech := make([]float64, nSecs)
+	seenE := make([]bool, nSecs)
+	seenS := make([]bool, nSecs)
+	for i := range energy {
+		energy[i] = -70
+		speech[i] = -70
+	}
+	var scores []sceneScore
+	for _, c := range chunks {
+		scores = append(scores, c.scenes...)
+		base := int(c.start)
+		for i, v := range c.energy {
+			if base+i < nSecs {
+				energy[base+i] = v
+				seenE[base+i] = true
+			}
+		}
+		for i, v := range c.speech {
+			if base+i < nSecs {
+				speech[base+i] = v
+				seenS[base+i] = true
+			}
+		}
+	}
+	fill := func(vals []float64, seen []bool) {
+		last := -70.0
+		for i := range vals {
+			if seen[i] {
+				last = vals[i]
+			} else {
+				vals[i] = last
+			}
+		}
+	}
+	fill(energy, seenE)
+	fill(speech, seenS)
+	if !hasAudio {
+		for i := range energy {
+			energy[i] = -40
+			speech[i] = -70
+		}
+	}
+	// dedupe scene scores from chunk overlaps (keep the stronger score)
+	sort.Slice(scores, func(i, j int) bool { return scores[i].t < scores[j].t })
+	var dedup []sceneScore
+	for _, sc := range scores {
+		if n := len(dedup); n > 0 && sc.t-dedup[n-1].t < 0.6 {
+			if sc.score > dedup[n-1].score {
+				dedup[n-1] = sc
+			}
+			continue
+		}
+		dedup = append(dedup, sc)
+	}
+	return pickSceneCuts(dedup, dur), energy, speech
+}
+
+// analyzeChunk analyzes [start, start+length): scene scores (with 1s of
+// video overlap so boundary cuts are seen), broadband + speech-band energy.
+func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, jobDir string, idx int, fps int, onProgress func(float64)) (chunkAnalysis, error) {
+	res := chunkAnalysis{start: start}
+	vStart := start
+	if start > 0 {
+		vStart = start - 1
+	}
+	vLen := length + (start - vStart)
+	sceneFile := filepath.Join(jobDir, fmt.Sprintf("an-%d-scenes.txt", idx))
+	energyFile := filepath.Join(jobDir, fmt.Sprintf("an-%d-energy.txt", idx))
+	speechFile := filepath.Join(jobDir, fmt.Sprintf("an-%d-speech.txt", idx))
 	defer os.Remove(sceneFile)
 	defer os.Remove(energyFile)
 	defer os.Remove(speechFile)
 
-	inArgs, vIdx, aIdx := ms.fullInputArgs()
+	seek := func(at, ln float64) []string {
+		return []string{"-ss", strconv.FormatFloat(at, 'f', 2, 64), "-t", strconv.FormatFloat(ln, 'f', 2, 64)}
+	}
+	var args []string
+	args = append(args, "-y")
+	vIdx, aIdx := 0, 1
+	if ms.isStream() {
+		args = append(args, ms.headerArgs()...)
+		args = append(args, ms.reconnectArgs()...)
+		args = append(args, seek(vStart, vLen)...)
+		args = append(args, "-i", ms.videoURL)
+		if ms.hasAudio {
+			aURL := ms.audioURL
+			if aURL == "" {
+				aURL = ms.videoURL
+			}
+			args = append(args, ms.headerArgs()...)
+			args = append(args, ms.reconnectArgs()...)
+			args = append(args, seek(start, length)...)
+			args = append(args, "-i", aURL)
+		}
+	} else {
+		args = append(args, seek(vStart, vLen)...)
+		args = append(args, "-i", ms.file)
+		if ms.hasAudio {
+			args = append(args, seek(start, length)...)
+			args = append(args, "-i", ms.file)
+		}
+	}
 	var fc strings.Builder
 	fmt.Fprintf(&fc, "[%d:v]fps=%d,scale=320:-2,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=%s[vout]", vIdx, fps, escFilterPath(sceneFile))
-	args := append([]string{"-y"}, inArgs...)
 	if ms.hasAudio {
 		fmt.Fprintf(&fc, ";[%d:a]asplit=2[ae][as]", aIdx)
 		fmt.Fprintf(&fc, ";[ae]aresample=8000,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=%s[aout]", escFilterPath(energyFile))
@@ -483,31 +635,99 @@ func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir stri
 	if ms.hasAudio {
 		args = append(args, "-map", "[aout]", "-f", "null", "-", "-map", "[sout]", "-f", "null", "-")
 	}
-	errText, err := runFFmpegProgress(ctx, dur, args, onProgress)
+	errText, err := runFFmpegProgress(ctx, length, args, onProgress)
 	if err != nil {
 		tail := errText
 		if len(tail) > 300 {
 			tail = tail[len(tail)-300:]
 		}
-		return nil, nil, nil, fmt.Errorf("বিশ্লেষণ ব্যর্থ: %s", strings.TrimSpace(tail))
+		return res, fmt.Errorf("বিশ্লেষণ ব্যর্থ: %s", strings.TrimSpace(tail))
 	}
 	read := func(p string) string {
 		b, _ := os.ReadFile(p)
 		return string(b)
 	}
-	scenes := parseSceneMetadata(read(sceneFile), dur)
-	var energy, speech []float64
+	res.scenes = parseSceneScores(read(sceneFile), vStart)
+	span := int(length) + 2
 	if ms.hasAudio {
-		energy = parseEnergyMetadata(read(energyFile), dur)
-		speech = parseEnergyMetadata(read(speechFile), dur)
-	} else {
-		energy = make([]float64, int(dur)+2)
-		speech = make([]float64, int(dur)+2)
-		for i := range energy {
-			energy[i] = -40
-			speech[i] = -70
-		}
+		res.energy = parseEnergyWindow(read(energyFile), span)
+		res.speech = parseEnergyWindow(read(speechFile), span)
 	}
+	return res, nil
+}
+
+// analyzeMedia produces scene cuts, per-second broadband energy and
+// per-second speech-band (300–3400 Hz) energy via parallel chunks.
+func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir string, workers int, onProgress func(float64)) ([]float64, []float64, []float64, error) {
+	fps := 2
+	if dur > 3600 {
+		fps = 1
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	const chunkLen = 120.0
+	nChunks := int(math.Ceil(dur / chunkLen))
+	if nChunks < 1 {
+		nChunks = 1
+	}
+	results := make([]chunkAnalysis, nChunks)
+	fracs := make([]float64, nChunks)
+	var mu sync.Mutex
+	report := func() {
+		if onProgress == nil {
+			return
+		}
+		mu.Lock()
+		sum := 0.0
+		for _, f := range fracs {
+			sum += f
+		}
+		mu.Unlock()
+		onProgress(sum / float64(nChunks))
+	}
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	var firstErr error
+	var errOnce sync.Once
+	for i := 0; i < nChunks; i++ {
+		start := float64(i) * chunkLen
+		length := chunkLen
+		if start+length > dur {
+			length = dur - start
+		}
+		wg.Add(1)
+		go func(idx int, start, length float64) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			prog := func(p float64) {
+				mu.Lock()
+				fracs[idx] = p
+				mu.Unlock()
+				report()
+			}
+			res, err := analyzeChunk(ctx, ms, start, length, jobDir, idx, fps, prog)
+			if err != nil && ctx.Err() == nil {
+				// one retry — transient network stalls are common
+				res, err = analyzeChunk(ctx, ms, start, length, jobDir, idx, fps, prog)
+			}
+			if err != nil {
+				errOnce.Do(func() { firstErr = err })
+				return
+			}
+			results[idx] = res
+			mu.Lock()
+			fracs[idx] = 1
+			mu.Unlock()
+			report()
+		}(i, start, length)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, nil, nil, firstErr
+	}
+	scenes, energy, speech := mergeChunkAnalysis(results, dur, ms.hasAudio)
 	return scenes, energy, speech, nil
 }
 
