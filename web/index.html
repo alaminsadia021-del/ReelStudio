@@ -829,17 +829,12 @@ async function cancelJob(id){await api(`/api/jobs/${id}/cancel`,{method:'POST'})
 async function retryJob(id){await api(`/api/jobs/${id}/retry`,{method:'POST'});toast('আবার সারিতে দেওয়া হয়েছে');openJob(id)}
 async function deleteJob(id){if(!confirm('এই কাজ ও তৈরি ভিডিও মুছে ফেলবেন?'))return;await api(`/api/jobs/${id}`,{method:'DELETE'});toast('মুছে ফেলা হয়েছে');showView('jobs')}
 async function openFolder(id){await api(`/api/jobs/${id}/openfolder`,{method:'POST'});toast('ফোল্ডার খোলা হয়েছে')}
-const _etaSamples={};
 function etaText(j){
-  const now=Date.now(); const arr=_etaSamples[j.id]||(_etaSamples[j.id]=[]);
-  arr.push({t:now,p:j.progress||0}); while(arr.length>2&&now-arr[0].t>90000)arr.shift();
-  if(arr.length<2)return '';
-  const a=arr[0],b=arr[arr.length-1]; const dp=b.p-a.p, dt=(b.t-a.t)/1000;
-  if(dp<=0||dt<=0)return '';
-  const remain=(100-b.p)/(dp/dt);
-  if(!isFinite(remain)||remain<=0)return '';
-  const m=Math.floor(remain/60), s=Math.round(remain%60);
-  return ' · আনুমানিক বাকি '+(m>0?m+' মিনিট ':'')+s+' সেকেন্ড';
+  const e=j.etaSeconds||0;
+  if(e<=0)return '';
+  if(e<60)return ' · আনুমানিক বাকি '+e+' সেকেন্ড';
+  const m=Math.floor(e/60), s=e%60;
+  return ' · আনুমানিক বাকি '+m+' মিনিট'+(s?' '+s+' সেকেন্ড':'');
 }
 async function pickJobFolder(){
   try{const d=await api('/api/settings/pick-folder',{method:'POST'});if(d.ok&&d.path){$('jobOutFolder').value=d.path;return}}catch(e){}

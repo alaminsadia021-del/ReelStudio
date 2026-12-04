@@ -596,7 +596,7 @@ func mergeChunkAnalysis(chunks []chunkAnalysis, dur float64, hasAudio bool) ([]f
 
 // analyzeChunk analyzes [start, start+length): scene scores (with 1s of
 // video overlap so boundary cuts are seen), broadband + speech-band energy.
-func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, jobDir string, idx int, fps int, onProgress func(float64)) (chunkAnalysis, error) {
+func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, jobDir string, idx int, fps int, withVideo bool, onProgress func(float64)) (chunkAnalysis, error) {
 	res := chunkAnalysis{start: start}
 	vStart := start
 	if start > 0 {
@@ -622,12 +622,17 @@ func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, j
 	var args []string
 	args = append(args, "-y")
 	vIdx, aIdx := 0, 1
+	if !withVideo {
+		aIdx = 0
+	}
 	if ms.isStream() {
-		args = append(args, ms.headerArgs()...)
-		args = append(args, ms.reconnectArgs()...)
-		args = append(args, "-probesize", "2097152", "-analyzeduration", "2000000")
-		args = append(args, seek(vStart, vLen)...)
-		args = append(args, "-i", ms.videoURL)
+		if withVideo {
+			args = append(args, ms.headerArgs()...)
+			args = append(args, ms.reconnectArgs()...)
+			args = append(args, "-probesize", "2097152", "-analyzeduration", "2000000")
+			args = append(args, seek(vStart, vLen)...)
+			args = append(args, "-i", ms.videoURL)
+		}
 		if ms.hasAudio {
 			aURL := ms.audioURL
 			if aURL == "" {
@@ -640,21 +645,31 @@ func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, j
 			args = append(args, "-i", aURL)
 		}
 	} else {
-		args = append(args, seek(vStart, vLen)...)
-		args = append(args, "-i", ms.file)
+		if withVideo {
+			args = append(args, seek(vStart, vLen)...)
+			args = append(args, "-i", ms.file)
+		}
 		if ms.hasAudio {
 			args = append(args, seek(start, length)...)
 			args = append(args, "-i", ms.file)
 		}
 	}
 	var fc strings.Builder
-	fmt.Fprintf(&fc, "[%d:v]fps=%d,scale=256:-2,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=%s[vout]", vIdx, fps, sceneName)
+	if withVideo {
+		fmt.Fprintf(&fc, "[%d:v]fps=%d,scale=256:-2,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=%s[vout]", vIdx, fps, sceneName)
+	}
 	if ms.hasAudio {
-		fmt.Fprintf(&fc, ";[%d:a]asplit=2[ae][as]", aIdx)
+		if withVideo {
+			fc.WriteString(";")
+		}
+		fmt.Fprintf(&fc, "[%d:a]asplit=2[ae][as]", aIdx)
 		fmt.Fprintf(&fc, ";[ae]aresample=8000,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=%s[aout]", energyName)
 		fmt.Fprintf(&fc, ";[as]aresample=8000,highpass=f=300,lowpass=f=3400,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=%s[sout]", speechName)
 	}
-	args = append(args, "-filter_complex", fc.String(), "-map", "[vout]", "-f", "null", "-")
+	args = append(args, "-filter_complex", fc.String())
+	if withVideo {
+		args = append(args, "-map", "[vout]", "-f", "null", "-")
+	}
 	if ms.hasAudio {
 		args = append(args, "-map", "[aout]", "-f", "null", "-", "-map", "[sout]", "-f", "null", "-")
 	}
@@ -678,6 +693,27 @@ func analyzeChunk(ctx context.Context, ms *mediaSource, start, length float64, j
 	return res, nil
 }
 
+// planChunks splits [0,dur) into chunkLen windows; a tiny tail (<5s) is
+// merged into the previous chunk (a 0.02s chunk makes ffmpeg EOF-fail).
+func planChunks(dur, chunkLen float64) [][2]float64 {
+	if dur <= 0 {
+		return [][2]float64{{0, 0}}
+	}
+	var chunks [][2]float64
+	for start := 0.0; start < dur; start += chunkLen {
+		length := chunkLen
+		if start+length > dur {
+			length = dur - start
+		}
+		chunks = append(chunks, [2]float64{start, length})
+	}
+	if n := len(chunks); n > 1 && chunks[n-1][1] < 5 {
+		chunks[n-2][1] += chunks[n-1][1]
+		chunks = chunks[:n-1]
+	}
+	return chunks
+}
+
 // analyzeMedia produces scene cuts, per-second broadband energy and
 // per-second speech-band (300–3400 Hz) energy via parallel chunks.
 func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir string, workers int, onProgress func(float64)) ([]float64, []float64, []float64, error) {
@@ -685,11 +721,21 @@ func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir stri
 	if workers < 1 {
 		workers = 1
 	}
-	const chunkLen = 60.0
-	nChunks := int(math.Ceil(dur / chunkLen))
-	if nChunks < 1 {
-		nChunks = 1
+	// Pair streams (separate audio track): analyze AUDIO ONLY — dialogue
+	// picking needs energy/speech, not pixels. This transfers ~70% fewer
+	// bytes; scene cuts are fetched afterwards just around the chosen
+	// segment boundaries (refineWithScenes).
+	audioOnly := ms.isStream() && ms.audioURL != "" && ms.hasAudio
+	chunkLen := 60.0
+	if audioOnly {
+		chunkLen = 180.0
+		workers = workers * 2
+		if workers > 12 {
+			workers = 12
+		}
 	}
+	chunks := planChunks(dur, chunkLen)
+	nChunks := len(chunks)
 	results := make([]chunkAnalysis, nChunks)
 	fracs := make([]float64, nChunks)
 	var mu sync.Mutex
@@ -710,12 +756,9 @@ func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir stri
 	var wg sync.WaitGroup
 	var firstErr error
 	var errOnce sync.Once
+	failedChunks := 0
 	for i := 0; i < nChunks; i++ {
-		start := float64(i) * chunkLen
-		length := chunkLen
-		if start+length > dur {
-			length = dur - start
-		}
+		start, length := chunks[i][0], chunks[i][1]
 		wg.Add(1)
 		go func(idx int, start, length float64) {
 			defer wg.Done()
@@ -729,12 +772,17 @@ func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir stri
 				mu.Unlock()
 				report()
 			}
-			res, err := analyzeChunk(ctx, ms, start, length, jobDir, idx, fps, prog)
+			res, err := analyzeChunk(ctx, ms, start, length, jobDir, idx, fps, !audioOnly, prog)
 			if err != nil && ctx.Err() == nil {
 				// one retry — transient network stalls are common
-				res, err = analyzeChunk(ctx, ms, start, length, jobDir, idx, fps, prog)
+				res, err = analyzeChunk(ctx, ms, start, length, jobDir, idx, fps, !audioOnly, prog)
 			}
 			if err != nil {
+				// tolerate a failed chunk (odd stream ranges, audio
+				// ending early): it contributes silence, not failure
+				mu.Lock()
+				failedChunks++
+				mu.Unlock()
 				errOnce.Do(func() { firstErr = err })
 				return
 			}
@@ -746,11 +794,100 @@ func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir stri
 		}(i, start, length)
 	}
 	wg.Wait()
-	if firstErr != nil {
+	if firstErr != nil && failedChunks >= nChunks {
 		return nil, nil, nil, firstErr
 	}
 	scenes, energy, speech := mergeChunkAnalysis(results, dur, ms.hasAudio)
 	return scenes, energy, speech, nil
+}
+
+// refineWithScenes fetches scene cuts only in small windows around the
+// chosen segment boundaries (a few seconds each) and re-refines the
+// boundaries with them — the video data transferred is tiny compared to
+// a full-timeline scene scan. Returns refined segments + the cuts found.
+func refineWithScenes(ctx context.Context, ms *mediaSource, segs []segment, energy []float64, dur float64, jobDir string) ([]segment, []float64) {
+	if !ms.isStream() || ms.videoURL == "" || len(segs) == 0 {
+		return segs, nil
+	}
+	type win struct{ s, e float64 }
+	var wins []win
+	for _, sg := range segs {
+		for _, t := range []float64{sg.Start, sg.End} {
+			w := win{math.Max(0, t-6), math.Min(dur, t+6)}
+			if w.e-w.s >= 2 {
+				wins = append(wins, w)
+			}
+		}
+	}
+	sort.Slice(wins, func(i, j int) bool { return wins[i].s < wins[j].s })
+	var merged []win
+	for _, w := range wins {
+		if n := len(merged); n > 0 && w.s <= merged[n-1].e {
+			if w.e > merged[n-1].e {
+				merged[n-1].e = w.e
+			}
+			continue
+		}
+		merged = append(merged, w)
+	}
+	var mu sync.Mutex
+	var scores []sceneScore
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, w := range merged {
+		wg.Add(1)
+		go func(idx int, w win) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			name := fmt.Sprintf("sc-%d.txt", idx)
+			path := filepath.Join(jobDir, name)
+			defer os.Remove(path)
+			args := []string{"-y"}
+			args = append(args, ms.headerArgs()...)
+			args = append(args, ms.reconnectArgs()...)
+			args = append(args, "-probesize", "2097152", "-analyzeduration", "2000000")
+			args = append(args, "-ss", strconv.FormatFloat(w.s, 'f', 2, 64), "-t", strconv.FormatFloat(w.e-w.s, 'f', 2, 64), "-i", ms.videoURL)
+			args = append(args, "-vf", fmt.Sprintf("fps=2,scale=256:-2,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=%s", name), "-map", "0:v", "-f", "null", "-")
+			if _, err := runFFmpegProgressDir(ctx, w.e-w.s, jobDir, args, nil); err != nil {
+				return
+			}
+			b, _ := os.ReadFile(path)
+			mu.Lock()
+			scores = append(scores, parseSceneScores(string(b), w.s)...)
+			mu.Unlock()
+		}(i, w)
+	}
+	wg.Wait()
+	cuts := pickSceneCuts(scores, dur)
+	if len(cuts) == 0 {
+		return segs, nil
+	}
+	out := make([]segment, 0, len(segs))
+	for _, sg := range segs {
+		r := refineSegment(sg, energy, cuts, dur)
+		r.ThumbAt = sg.ThumbAt
+		if r.ThumbAt < r.Start || r.ThumbAt > r.End {
+			r.ThumbAt = (r.Start + r.End) / 2
+		}
+		out = append(out, r)
+	}
+	// de-overlap after refinement
+	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
+	var final []segment
+	for _, sg := range out {
+		if n := len(final); n > 0 && sg.Start < final[n-1].End {
+			sg.Start = final[n-1].End
+			if sg.End-sg.Start < 8 {
+				continue
+			}
+		}
+		final = append(final, sg)
+	}
+	if len(final) == 0 {
+		return segs, cuts
+	}
+	return final, cuts
 }
 
 // ---------- analysis cache ----------

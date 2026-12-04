@@ -315,3 +315,35 @@ func TestAnalysisFormatsCombinedOnly(t *testing.T) {
 		t.Errorf("combined-only should still yield a source, got %q %q", v, a)
 	}
 }
+
+func TestEstimateETA(t *testing.T) {
+	if got := estimateETA(2, 0.5, 0); got != 0 {
+		t.Errorf("too-early ETA should be 0, got %d", got)
+	}
+	if got := estimateETA(30, 0.01, 0); got != 0 {
+		t.Errorf("tiny-frac ETA should be 0, got %d", got)
+	}
+	if got := estimateETA(30, 0.5, 60); got != 90 {
+		t.Errorf("ETA = %d, want 90", got)
+	}
+	if got := estimateETA(10, 0.04, 0); got > 7200 {
+		t.Errorf("ETA must clamp, got %d", got)
+	}
+}
+
+func TestPlanChunks(t *testing.T) {
+	c := planChunks(720.02, 60)
+	if len(c) != 12 {
+		t.Fatalf("want 12 chunks, got %d (%v)", len(c), c)
+	}
+	last := c[len(c)-1]
+	if last[0]+last[1] < 720 || last[1] < 5 {
+		t.Errorf("tail chunk wrong: %v", last)
+	}
+	if got := planChunks(180, 60); len(got) != 3 {
+		t.Errorf("180/60 want 3, got %v", got)
+	}
+	if got := planChunks(30, 60); len(got) != 1 || got[0][1] != 30 {
+		t.Errorf("short video want 1 chunk of 30, got %v", got)
+	}
+}

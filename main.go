@@ -175,6 +175,7 @@ type Job struct {
 	OutputFolder string    `json:"outputFolder,omitempty"` // per-job save folder override
 	CropFrac     []float64 `json:"cropFrac,omitempty"`     // detected picture area inside black bars
 	Streamed     bool      `json:"streamed"`               // analyzed directly from stream (no download)
+	ETASeconds   int       `json:"etaSeconds"`             // server-estimated seconds remaining (0 = unknown)
 	Outputs      []Output  `json:"outputs,omitempty"`
 	CreatedAt    string    `json:"createdAt"`
 	FinishedAt   string    `json:"finishedAt,omitempty"`

@@ -631,6 +631,32 @@ func handleRerender(w http.ResponseWriter, r *http.Request) {
 
 // ---------- worker / pipeline ----------
 
+// estimateETA converts elapsed time + completed fraction into a sane
+// remaining-seconds estimate (0 = not enough data yet). extra adds a
+// fixed estimate for upcoming phases (e.g. rendering after analysis).
+func estimateETA(elapsed, frac, extra float64) int {
+	if frac < 0.03 || elapsed < 4 {
+		return 0
+	}
+	eta := elapsed*(1-frac)/frac + extra
+	if eta < 5 {
+		eta = 5
+	}
+	if eta > 7200 {
+		eta = 7200
+	}
+	return int(eta)
+}
+
+func updateJobETA(id int, eta int) {
+	storeMu.Lock()
+	defer storeMu.Unlock()
+	if j := findJob(id); j != nil {
+		j.ETASeconds = eta
+		saveStoreLocked()
+	}
+}
+
 func setJobProgress(id int, status, stage string, progress float64) {
 	storeMu.Lock()
 	defer storeMu.Unlock()
@@ -646,11 +672,14 @@ func setJobProgress(id int, status, stage string, progress float64) {
 	if progress >= 0 {
 		j.Progress = progress
 	}
+	if status == "done" || status == "error" || status == "cancelled" {
+		j.ETASeconds = 0
+	}
 	saveStoreLocked()
 }
 
 // renderSem caps concurrent x264 encodes across all jobs (CPU-bound).
-var renderSem = make(chan struct{}, 3)
+var renderSem = make(chan struct{}, 4)
 
 // runningJobs counts in-flight processJob goroutines (guarded by storeMu).
 var runningJobs int
@@ -873,13 +902,29 @@ func processJob(job Job) {
 	}
 	var scenes, energyDB, speechDB []float64
 	var anErr error
+	renderEst := float64(job.ReelCount*job.ReelLen) * 0.7
+	if job.Mode == "story" {
+		renderEst = float64(resolveStoryMins(dur, job.StoryMins)) * 60 * 0.7
+	}
+	anStart := time.Now()
+	etaEMA := 0.0
+	anProgress := func(p float64) {
+		setJobProgress(job.ID, "analyzing", analyzeLabel, 8+p*0.42)
+		if eta := estimateETA(time.Since(anStart).Seconds(), p, renderEst); eta > 0 {
+			if etaEMA == 0 {
+				etaEMA = float64(eta)
+			} else {
+				etaEMA = etaEMA*0.6 + float64(eta)*0.4
+			}
+			updateJobETA(job.ID, int(etaEMA))
+		}
+	}
 	if cached != nil {
 		scenes, energyDB, speechDB = cached.Scenes, cached.Energy, cached.Speech
 		setJobProgress(job.ID, "analyzing", "আগের বিশ্লেষণ পাওয়া গেছে — সরাসরি রেন্ডারে যাচ্ছে…", 50)
+		updateJobETA(job.ID, int(renderEst))
 	} else {
-		scenes, energyDB, speechDB, anErr = analyzeMedia(ctx, ms, dur, jobDir, anWorkers, func(p float64) {
-			setJobProgress(job.ID, "analyzing", analyzeLabel, 8+p*0.42)
-		})
+		scenes, energyDB, speechDB, anErr = analyzeMedia(ctx, ms, dur, jobDir, anWorkers, anProgress)
 	}
 	if cancelled() {
 		return
@@ -895,9 +940,7 @@ func processJob(job Job) {
 			if ams2 := info2.analysisSourceAlt(false); ams2 != nil {
 				sInfo = info2
 				ms = ams2
-				scenes, energyDB, speechDB, anErr = analyzeMedia(ctx, ms, dur, jobDir, anWorkers, func(p float64) {
-					setJobProgress(job.ID, "analyzing", analyzeLabel, 8+p*0.42)
-				})
+				scenes, energyDB, speechDB, anErr = analyzeMedia(ctx, ms, dur, jobDir, anWorkers, anProgress)
 				if cancelled() {
 					return
 				}
@@ -968,13 +1011,6 @@ func processJob(job Job) {
 		log.Printf("job %d: black bars detected, content crop w=%.2f h=%.2f x=%.2f y=%.2f", job.ID, cf.W, cf.H, cf.X, cf.Y)
 	}
 
-	if streamMode && cached == nil && anErr == nil {
-		saveAnalysisCache(job.Source, &analysisCache{
-			Dur: dur, Scenes: scenes, Energy: energyDB, Speech: speechDB,
-			CropFrac: job.CropFrac, HasAudio: ms.hasAudio,
-		})
-	}
-
 	// subtitles (for burn-in + caption generation) — fetched in parallel above
 	var cues []Cue
 	if cueCh != nil {
@@ -1010,6 +1046,31 @@ func processJob(job Job) {
 		fail("হাইলাইট খুঁজে পাওয়া যায়নি — আরেকটি ভিডিও দিয়ে চেষ্টা করুন")
 		return
 	}
+	// audio-first analysis: verify segment boundaries against real scene
+	// cuts fetched only around the boundaries (tiny transfer)
+	if streamMode && cached == nil && ms.isStream() && ms.audioURL != "" {
+		setJobProgress(job.ID, "analyzing", "সিনের সীমানা যাচাই হচ্ছে…", 66)
+		var cuts []float64
+		segments, cuts = refineWithScenes(ctx, ms, segments, energyDB, dur, jobDir)
+		if len(cuts) > 0 {
+			scenes = cuts
+			storeMu.Lock()
+			if j := findJob(job.ID); j != nil {
+				j.Scenes = scenes
+				saveStoreLocked()
+			}
+			storeMu.Unlock()
+		}
+		if cancelled() {
+			return
+		}
+	}
+	if streamMode && cached == nil && anErr == nil {
+		saveAnalysisCache(job.Source, &analysisCache{
+			Dur: dur, Scenes: scenes, Energy: energyDB, Speech: speechDB,
+			CropFrac: job.CropFrac, HasAudio: ms.hasAudio,
+		})
+	}
 
 	// 4) render
 	storeMu.Lock()
@@ -1044,8 +1105,12 @@ func processJob(job Job) {
 		var outs []Output
 		if job.Mode == "story" {
 			setJobProgress(job.ID, "rendering", fmt.Sprintf("স্টোরি সামারি বানানো হচ্ছে (%dটি মূল অংশ)…", len(segments)), 65)
+			storyRenderStart := time.Now()
 			out, err := renderStory(ctx, &job, rms, segments, outDir, cues, func(p float64) {
 				setJobProgress(job.ID, "rendering", "স্টোরি সামারি রেন্ডার হচ্ছে…", 65+p*0.33)
+				if eta := estimateETA(time.Since(storyRenderStart).Seconds(), p/100, 0); eta > 0 {
+					updateJobETA(job.ID, eta)
+				}
 			})
 			if err != nil {
 				return nil, err
@@ -1053,12 +1118,13 @@ func processJob(job Job) {
 			outs = append(outs, out)
 			return outs, nil
 		}
-		// reels: render in parallel (2 at a time unless Eco)
-		workers := 2
+		// reels: render in parallel (3 at a time unless Eco)
+		workers := 3
 		if job.Eco {
 			workers = 1
 		}
 		sem := make(chan struct{}, workers)
+		renderStart := time.Now()
 		results := make([]*Output, len(segments))
 		doneCount := 0
 		var mu sync.Mutex
@@ -1076,6 +1142,9 @@ func processJob(job Job) {
 				mu.Lock()
 				doneCount++
 				setJobProgress(job.ID, "rendering", fmt.Sprintf("রিলস রেন্ডার হচ্ছে (%d/%d)…", doneCount, len(segments)), 65+float64(doneCount)/float64(len(segments))*33)
+				if eta := estimateETA(time.Since(renderStart).Seconds(), float64(doneCount)/float64(len(segments)), 0); eta > 0 {
+					updateJobETA(job.ID, eta)
+				}
 				mu.Unlock()
 				if err != nil {
 					log.Printf("job %d reel %d render failed: %v", job.ID, i+1, err)
@@ -2188,6 +2257,9 @@ func renderSegment(ctx context.Context, job *Job, ms *mediaSource, start, length
 	}
 
 	preset := "veryfast"
+	if job.Mode == "story" {
+		preset = "superfast" // long outputs: ~2x faster encode, same crf quality
+	}
 	threads := "0"
 	if job.Eco {
 		preset = "faster"
@@ -2263,8 +2335,8 @@ func renderOneOutput(ctx context.Context, job *Job, ms *mediaSource, seg segment
 func renderStory(ctx context.Context, job *Job, ms *mediaSource, segs []segment, outDir string, cues []Cue, onProgress func(float64)) (Output, error) {
 	tmpDir := filepath.Join(jobsDir, strconv.Itoa(job.ID), "storytmp")
 	_ = os.MkdirAll(tmpDir, 0o755)
-	// render parts in parallel (2 at a time unless Eco), keep order for concat
-	workers := 2
+	// render parts in parallel (3 at a time unless Eco), keep order for concat
+	workers := 3
 	if job.Eco {
 		workers = 1
 	}
@@ -2307,9 +2379,18 @@ func renderStory(ctx context.Context, job *Job, ms *mediaSource, segs []segment,
 	for _, sg := range segs {
 		totalDur += sg.End - sg.Start
 	}
-	// smooth crossfades between parts so joins feel intentional, not abrupt
+	// Fast join: stream-copy concat (segments share encoder params and
+	// boundaries sit at silence/scene cuts, so joins stay clean). Falls
+	// back to crossfade re-encode, then plain re-encode concat.
 	joined := false
-	if len(segs) >= 2 {
+	if _, err := runFFmpegProgress(ctx, totalDur, []string{"-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", "-movflags", "+faststart", outPath}, func(p float64) {
+		if onProgress != nil {
+			onProgress(90 + p*0.1)
+		}
+	}); err == nil {
+		joined = true
+	}
+	if !joined && len(segs) >= 2 {
 		if err := joinWithCrossfade(ctx, job, segs, tmpDir, outPath, func(p float64) {
 			if onProgress != nil {
 				onProgress(90 + p*0.1)
@@ -2319,16 +2400,9 @@ func renderStory(ctx context.Context, job *Job, ms *mediaSource, segs []segment,
 		}
 	}
 	if !joined {
-		_, err := runFFmpegProgress(ctx, totalDur, []string{"-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", "-movflags", "+faststart", outPath}, func(p float64) {
-			if onProgress != nil {
-				onProgress(90 + p*0.1)
-			}
-		})
-		if err != nil {
-			_, err2 := runFFmpegProgress(ctx, totalDur, []string{"-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-movflags", "+faststart", outPath}, nil)
-			if err2 != nil {
-				return Output{}, err2
-			}
+		_, err2 := runFFmpegProgress(ctx, totalDur, []string{"-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-c:a", "aac", "-movflags", "+faststart", outPath}, nil)
+		if err2 != nil {
+			return Output{}, err2
 		}
 	}
 	makeThumbAt(outPath, thumbPath, totalDur*0.3)
