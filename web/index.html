@@ -430,7 +430,7 @@ canvas.chart{width:100%;height:170px}
           <p class="muted small mt" id="brandStatus"></p>
         </div>
         <div class="card"><h3 class="mb">🔧 ডাউনলোড ইঞ্জিন</h3>
-          <p class="small" style="line-height:1.9">yt-dlp: <b id="engYtdlp">…</b><br>ffmpeg: <b id="engFfmpeg">…</b></p>
+          <p class="small" style="line-height:1.9">yt-dlp: <b id="engYtdlp">…</b><br>ffmpeg: <b id="engFfmpeg">…</b><br>ভিডিও এনকোডার: <b id="engEncoder">…</b></p>
           <p class="muted small">YouTube/Facebook সিস্টেম বদলালে ইঞ্জিন আপডেট করলেই ডাউনলোড আবার চলবে।</p>
           <button class="btn btn-sm mt" id="engUpdateBtn" onclick="updateEngine()">⬆️ ইঞ্জিন আপডেট করুন</button>
           <p class="muted small mt" id="engMsg"></p>
@@ -653,7 +653,7 @@ async function saveBrand(){
   try{ await api('/api/brand',{method:'POST',body:fd}); toast('ব্র্যান্ড কিট সেভ হয়েছে ✓'); loadBrand(); }catch(e){ toast(e.message,true); }
 }
 async function loadEngine(){
-  try{ const e=await api('/api/engine'); $('engYtdlp').textContent=e.ytdlp||'—'; $('engFfmpeg').textContent=(e.ffmpeg||'—').slice(0,40); }catch(e){}
+  try{ const e=await api('/api/engine'); $('engYtdlp').textContent=e.ytdlp||'—'; $('engFfmpeg').textContent=(e.ffmpeg||'—').slice(0,40); $('engEncoder').textContent=e.encoder||'—'; }catch(e){}
 }
 async function updateEngine(){
   $('engUpdateBtn').disabled=true; $('engMsg').textContent='আপডেট হচ্ছে, একটু অপেক্ষা করুন…';

@@ -678,8 +678,9 @@ func handleEngineInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{
-		"ytdlp":  engineVersion(ytdlpPath, "--version"),
-		"ffmpeg": engineVersion(ffmpegPath, "-version"),
+		"ytdlp":   engineVersion(ytdlpPath, "--version"),
+		"ffmpeg":  engineVersion(ffmpegPath, "-version"),
+		"encoder": encoderLabel(),
 	})
 }
 

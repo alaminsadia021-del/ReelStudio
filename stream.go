@@ -72,6 +72,7 @@ func (m *mediaSource) inputArgs(start, length float64) ([]string, int, int, int)
 		return args, 0, 0, 1
 	}
 	args := append(append([]string{}, m.headerArgs()...), m.reconnectArgs()...)
+	args = append(args, "-probesize", "2097152", "-analyzeduration", "2000000")
 	args = append(args, seek...)
 	args = append(args, "-i", m.videoURL)
 	if m.audioURL == "" {
@@ -79,6 +80,7 @@ func (m *mediaSource) inputArgs(start, length float64) ([]string, int, int, int)
 	}
 	args = append(args, m.headerArgs()...)
 	args = append(args, m.reconnectArgs()...)
+	args = append(args, "-probesize", "2097152", "-analyzeduration", "2000000")
 	args = append(args, seek...)
 	args = append(args, "-i", m.audioURL)
 	return args, 0, 1, 2

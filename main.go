@@ -643,6 +643,7 @@ func main() {
 	}
 	ytdlpPath = findTool("yt-dlp")
 	ffmpegPath = findTool("ffmpeg")
+	go detectEncoder() // warm up GPU-encoder probe in background
 	log.Printf("ReelStudio %s starting. data=%s yt-dlp=%s ffmpeg=%s", version, dataDir, ytdlpPath, ffmpegPath)
 
 	loadStore()

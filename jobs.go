@@ -1118,8 +1118,8 @@ func processJob(job Job) {
 			outs = append(outs, out)
 			return outs, nil
 		}
-		// reels: render in parallel (3 at a time unless Eco)
-		workers := 3
+		// reels: render in parallel (4 at a time unless Eco)
+		workers := 4
 		if job.Eco {
 			workers = 1
 		}
@@ -2247,37 +2247,40 @@ func renderSegment(ctx context.Context, job *Job, ms *mediaSource, start, length
 	}
 	switch {
 	case hasAudio && musicIdx >= 0 && job.KeepAudio:
-		fmt.Fprintf(&vf, "[%d:a]aresample=48000%s,volume=1.0[a0];[%d:a]atrim=0:%.2f,asetpts=PTS-STARTPTS,aresample=48000,volume=%.2f,afade=t=in:st=0:d=1,afade=t=out:st=%.2f:d=2[a1];[a0][a1]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[aout]", aIdx, tempo, musicIdx, outLen, job.MusicVol, fadeOutStart)
+		fmt.Fprintf(&vf, "[%d:a]aresample=48000%s,volume=1.0[a0];[%d:a]atrim=0:%.2f,asetpts=PTS-STARTPTS,aresample=48000,volume=%.2f,afade=t=in:st=0:d=1,afade=t=out:st=%.2f:d=2[a1];[a0][a1]amix=inputs=2:duration=first:normalize=0,dynaudnorm=f=150:g=15:m=10:s=12[aout]", aIdx, tempo, musicIdx, outLen, job.MusicVol, fadeOutStart)
 	case musicIdx >= 0:
-		fmt.Fprintf(&vf, "[%d:a]atrim=0:%.2f,asetpts=PTS-STARTPTS,aresample=48000,volume=%.2f,afade=t=in:st=0:d=1,afade=t=out:st=%.2f:d=2,loudnorm=I=-16:TP=-1.5:LRA=11[aout]", musicIdx, outLen, math.Max(job.MusicVol, 0.6), fadeOutStart)
+		fmt.Fprintf(&vf, "[%d:a]atrim=0:%.2f,asetpts=PTS-STARTPTS,aresample=48000,volume=%.2f,afade=t=in:st=0:d=1,afade=t=out:st=%.2f:d=2,dynaudnorm=f=150:g=15:m=10:s=12[aout]", musicIdx, outLen, math.Max(job.MusicVol, 0.6), fadeOutStart)
 	case hasAudio:
-		fmt.Fprintf(&vf, "[%d:a]aresample=48000%s,loudnorm=I=-16:TP=-1.5:LRA=11[aout]", aIdx, tempo)
+		fmt.Fprintf(&vf, "[%d:a]aresample=48000%s,dynaudnorm=f=150:g=15:m=10:s=12[aout]", aIdx, tempo)
 	default:
 		fmt.Fprintf(&vf, "[%d:a]atrim=0:%.2f[aout]", inputIdx-1, outLen)
 	}
 
-	preset := "veryfast"
-	if job.Mode == "story" {
-		preset = "superfast" // long outputs: ~2x faster encode, same crf quality
-	}
+	preset := "superfast"
 	threads := "0"
 	if job.Eco {
 		preset = "faster"
 		threads = "2"
 	}
-	crf := "21"
+	crf := 20
 	if job.Quality <= 480 {
-		crf = "26"
+		crf = 25
 	} else if job.Quality <= 720 {
-		crf = "23"
+		crf = 22
 	}
 	args = append(args,
 		"-filter_complex", vf.String(),
-		"-map", "["+cur+"]", "-map", "[aout]",
-		"-c:v", "libx264", "-preset", preset, "-crf", crf, "-threads", threads,
+		"-map", "["+cur+"]", "-map", "[aout]")
+	args = append(args, detectEncoder().args(crf, preset, threads)...)
+	args = append(args,
 		"-c:a", "aac", "-b:a", "160k", "-ar", "48000",
-		"-t", strconv.FormatFloat(outLen, 'f', 2, 64),
-		"-movflags", "+faststart", outPath)
+		"-t", strconv.FormatFloat(outLen, 'f', 2, 64))
+	if job.Mode != "story" {
+		// story segments are intermediates (joined next) — faststart's
+		// file rewrite is wasted work there; the join applies it once
+		args = append(args, "-movflags", "+faststart")
+	}
+	args = append(args, outPath)
 	renderSem <- struct{}{}
 	errText, err := runFFmpegProgress(ctx, outLen, args, onProgress)
 	<-renderSem
@@ -2335,8 +2338,8 @@ func renderOneOutput(ctx context.Context, job *Job, ms *mediaSource, seg segment
 func renderStory(ctx context.Context, job *Job, ms *mediaSource, segs []segment, outDir string, cues []Cue, onProgress func(float64)) (Output, error) {
 	tmpDir := filepath.Join(jobsDir, strconv.Itoa(job.ID), "storytmp")
 	_ = os.MkdirAll(tmpDir, 0o755)
-	// render parts in parallel (3 at a time unless Eco), keep order for concat
-	workers := 3
+	// render parts in parallel (4 at a time unless Eco), keep order for concat
+	workers := 4
 	if job.Eco {
 		workers = 1
 	}
@@ -2400,7 +2403,10 @@ func renderStory(ctx context.Context, job *Job, ms *mediaSource, segs []segment,
 		}
 	}
 	if !joined {
-		_, err2 := runFFmpegProgress(ctx, totalDur, []string{"-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-c:a", "aac", "-movflags", "+faststart", outPath}, nil)
+		joinArgs := []string{"-y", "-f", "concat", "-safe", "0", "-i", listFile}
+		joinArgs = append(joinArgs, detectEncoder().args(20, "superfast", "0")...)
+		joinArgs = append(joinArgs, "-c:a", "aac", "-movflags", "+faststart", outPath)
+		_, err2 := runFFmpegProgress(ctx, totalDur, joinArgs, nil)
 		if err2 != nil {
 			return Output{}, err2
 		}
