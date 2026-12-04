@@ -27,7 +27,7 @@ $BT/aapt2 link -o $OUT/base.apk -I $ANDROID_JAR \
   -A $APP/assets \
   --java $OUT/gen \
   --min-sdk-version 24 --target-sdk-version 34 \
-  --version-code 1 --version-name 1.0.0 \
+  --version-code 2 --version-name 1.0.0 \
   $OUT/res.zip
 
 echo "=== java ==="

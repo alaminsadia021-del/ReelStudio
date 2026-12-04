@@ -1124,7 +1124,7 @@ func fetchSponsorRanges(ctx context.Context, url string) []timeRange {
 	if err != nil {
 		return nil
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := nativeHTTPClient().Do(req)
 	if err != nil {
 		return nil
 	}
