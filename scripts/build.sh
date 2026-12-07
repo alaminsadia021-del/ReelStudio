@@ -12,10 +12,15 @@ echo "Building ReelStudio AI $VERSION"
 mkdir -p dist
 
 # --- Third-party binaries (official upstream builds) ---
-if [ ! -f dist/yt-dlp.exe ]; then
-  echo "Downloading yt-dlp.exe..."
-  curl -fsSL -o dist/yt-dlp.exe https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
-fi
+# yt-dlp is pinned to a stable release and verified against the official
+# SHA2-256SUMS; the weekly yt-dlp watch bumps this pin.
+YTDLP_VERSION="2026.12.06"
+echo "Fetching yt-dlp $YTDLP_VERSION..."
+curl -fsSL -o dist/yt-dlp.exe.tmp "https://github.com/yt-dlp/yt-dlp/releases/download/$YTDLP_VERSION/yt-dlp.exe"
+curl -fsSL -o /tmp/yt-dlp-SHA2-256SUMS "https://github.com/yt-dlp/yt-dlp/releases/download/$YTDLP_VERSION/SHA2-256SUMS"
+EXPECTED=$(awk '$2=="yt-dlp.exe"{print $1}' /tmp/yt-dlp-SHA2-256SUMS)
+echo "$EXPECTED  dist/yt-dlp.exe.tmp" | sha256sum -c -
+mv dist/yt-dlp.exe.tmp dist/yt-dlp.exe
 if [ ! -f dist/ffmpeg.exe ]; then
   echo "Downloading ffmpeg.exe..."
   curl -fsSL -o /tmp/ffmpeg.zip https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip
@@ -51,7 +56,7 @@ goversioninfo -o rsrc_windows_amd64.syso versioninfo.json
 # --- App ---
 if [ "${RS_PHASE:-full}" != "installer" ]; then
   echo "Building ReelStudio.exe..."
-  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -w -H windowsgui -X main.version=$VERSION_NUM" -o dist/ReelStudio.exe .
+  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=$VERSION_NUM" -o dist/ReelStudio.exe .
   go vet ./... || true
   go test ./... || true
 else
@@ -79,7 +84,7 @@ printf "%s" "$VERSION_NUM" > dist/payload/version.txt
 cp -r extension dist/payload/extension
 cp dist/ReelStudio-Extension.crx dist/payload/extension/
 (cd dist/payload && zip -qr ../../installer/payload.zip .)
-(cd installer && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -w -H windowsgui -X main.setupVersion=$VERSION_NUM -X main.extID=$EXT_ID -X main.extVersion=$EXT_VERSION" -o ../dist/ReelStudio-Setup.exe .)
+(cd installer && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.setupVersion=$VERSION_NUM -X main.extID=$EXT_ID -X main.extVersion=$EXT_VERSION" -o ../dist/ReelStudio-Setup.exe .)
 
 # --- Extension zip (unpacked folder + crx) ---
 rm -rf dist/extzip && mkdir -p dist/extzip
