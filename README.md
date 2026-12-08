@@ -47,7 +47,7 @@ choose **More info → Run anyway**.
 Requirements: Go 1.23+, `zip`, `curl`, `python3`.
 
 ```bash
-bash scripts/build.sh v1.1.0
+bash scripts/build.sh v1.0.0
 ```
 
 This downloads the official yt-dlp and ffmpeg Windows builds, generates
