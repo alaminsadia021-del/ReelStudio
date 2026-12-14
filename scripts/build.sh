@@ -14,7 +14,7 @@ mkdir -p dist
 # --- Third-party binaries (official upstream builds) ---
 # yt-dlp is pinned to a stable release and verified against the official
 # SHA2-256SUMS; the weekly yt-dlp watch bumps this pin.
-YTDLP_VERSION="2026.12.06"
+YTDLP_VERSION="2026.12.12"
 echo "Fetching yt-dlp $YTDLP_VERSION..."
 curl -fsSL -o dist/yt-dlp.exe.tmp "https://github.com/yt-dlp/yt-dlp/releases/download/$YTDLP_VERSION/yt-dlp.exe"
 curl -fsSL -o /tmp/yt-dlp-SHA2-256SUMS "https://github.com/yt-dlp/yt-dlp/releases/download/$YTDLP_VERSION/SHA2-256SUMS"
