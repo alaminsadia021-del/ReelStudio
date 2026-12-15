@@ -40,6 +40,13 @@ var iconICO []byte
 
 var version = "1.0.0"
 
+// buildCode is the internal build number (Android versionCode). The public
+// version stays 1.0.0; the build number is what tells one build apart from
+// another — it is shown in the app (login screen, Settings) and sent to
+// /api/me and /api/health so a stale cached page can be identified.
+// Set at build time: go build -ldflags "-X main.buildCode=4".
+var buildCode = "0"
+
 // Super-admin accounts are recognized by email hash only — the actual
 // admin email addresses never appear in any shipped file or binary.
 var superAdminEmailHashes = map[string]bool{
@@ -481,6 +488,11 @@ func publicUser(u *User) map[string]any {
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	// API responses are never cached: a stale /api/me must never decide
+	// whether the login screen or the app shows.
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("Expires", "0")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
 }
@@ -704,10 +716,16 @@ func main() {
 		}
 		b, _ := webFS.ReadFile("web/index.html")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		// The app shell must never be served from cache: an Android WebView
+		// kept showing the previous build's page (old bottom nav) after an
+		// APK update because this response carried no cache headers.
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
 		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"ok": true, "app": "ReelStudio", "version": version, "portable": portable})
+		writeJSON(w, 200, map[string]any{"ok": true, "app": "ReelStudio", "version": version, "build": buildCode, "portable": portable})
 	})
 	mux.HandleFunc("POST /api/register", handleRegister)
 	mux.HandleFunc("POST /api/login", handleLogin)
@@ -886,10 +904,10 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 func handleMe(w http.ResponseWriter, r *http.Request) {
 	u := authUser(r)
 	if u == nil {
-		writeJSON(w, 200, map[string]any{"user": nil, "version": version, "outputRoot": outputRoot, "defaultOutputRoot": outputRoot, "dataDir": dataDir})
+		writeJSON(w, 200, map[string]any{"user": nil, "version": version, "build": buildCode, "outputRoot": outputRoot, "defaultOutputRoot": outputRoot, "dataDir": dataDir})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"user": publicUser(u), "version": version, "outputRoot": outputRootFor(u), "defaultOutputRoot": outputRoot, "dataDir": dataDir})
+	writeJSON(w, 200, map[string]any{"user": publicUser(u), "version": version, "build": buildCode, "outputRoot": outputRootFor(u), "defaultOutputRoot": outputRoot, "dataDir": dataDir})
 }
 
 func handleUserSettings(w http.ResponseWriter, r *http.Request) {

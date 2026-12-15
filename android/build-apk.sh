@@ -14,7 +14,7 @@ rm -rf $OUT && mkdir -p $OUT
 
 echo "=== Go engine (android/arm64) ==="
 cd ~/workspace/reelstudio
-GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o $APP/jniLibs/arm64-v8a/libreelstudio.so .
+GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w -X main.buildCode=4" -o $APP/jniLibs/arm64-v8a/libreelstudio.so .
 cd ~/workspace/reelstudio-android
 
 echo "=== ffmpeg ==="
@@ -27,7 +27,7 @@ $BT/aapt2 link -o $OUT/base.apk -I $ANDROID_JAR \
   -A $APP/assets \
   --java $OUT/gen \
   --min-sdk-version 24 --target-sdk-version 34 \
-  --version-code 3 --version-name 1.0.0 \
+  --version-code 4 --version-name 1.0.0 \
   $OUT/res.zip
 
 echo "=== java ==="

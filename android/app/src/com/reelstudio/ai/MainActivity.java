@@ -4,6 +4,8 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -69,6 +71,18 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(false);
         s.setTextZoom(100);
         s.setUseWideViewPort(true);
+        // The app shell is served from localhost: never serve it from the
+        // WebView cache. A stale cached index.html (old bottom nav) kept
+        // showing after APK updates because the page had no cache headers.
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        // Belt and braces: when the APK version changes, drop any cached
+        // page from the previous build so the new shell can never be stale.
+        int vc = appVersionCode();
+        SharedPreferences prefs = getSharedPreferences("rs_prefs", MODE_PRIVATE);
+        if (prefs.getInt("lastVC", -1) != vc) {
+            webView.clearCache(true);
+            prefs.edit().putInt("lastVC", vc).apply();
+        }
         CookieManager.getInstance().setAcceptCookie(true);
 
         webView.setWebViewClient(new WebViewClient() {
@@ -136,17 +150,38 @@ public class MainActivity extends Activity {
         waitForServerThenLoad();
     }
 
+    // The build number, read from our own package — single source of truth.
+    // The app URL carries it as ?v= so a new APK can never show a cached
+    // page from the previous build, and the page shows it on the login
+    // screen so the running build is always visible.
+    private int appVersionCode() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                return (int) pi.getLongVersionCode();
+            }
+            return pi.versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private String appUrl() {
+        return APP_URL + "?v=" + appVersionCode();
+    }
+
     private void waitForServerThenLoad() {
+        final String url = appUrl();
         new Thread(() -> {
             for (int i = 0; i < 120; i++) {
                 try {
-                    HttpURLConnection c = (HttpURLConnection) new URL(APP_URL).openConnection();
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
                     c.setConnectTimeout(1000);
                     c.setReadTimeout(1000);
                     int code = c.getResponseCode();
                     c.disconnect();
                     if (code >= 200 && code < 500) {
-                        runOnUiThread(() -> webView.loadUrl(APP_URL));
+                        runOnUiThread(() -> webView.loadUrl(url));
                         return;
                     }
                 } catch (Exception ignored) {
