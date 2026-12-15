@@ -432,7 +432,7 @@ h2{font-size:19px}
       </div>
 
       <label class="lbl mt">এই কাজের ভিডিও সেভের ফোল্ডার (ঐচ্ছিক — খালি রাখলে ডিফল্ট)</label>
-      <div class="row"><input id="jobOutFolder" class="inp" style="flex:1;min-width:220px" placeholder="যেমন D:\Videos"><button class="btn btn-ghost" onclick="pickJobFolder()">📁 বেছে নিন</button></div>
+      <div class="row"><input id="jobOutFolder" class="inp" style="flex:1;min-width:220px" placeholder="খালি রাখলে ডিফল্ট ফোল্ডারে সেভ হবে"><button class="btn btn-ghost" onclick="pickJobFolder()">📁 বেছে নিন</button></div>
       <button class="btn mt" style="width:100%;padding:16px;font-size:18px" id="createBtn" onclick="createJob()" data-i18n="create_btn">🤖 AI দিয়ে বানাও</button>
       <p class="muted small mt" id="createOutHint"></p>
       <p class="muted small mt" data-i18n="create_hint">কাজ শুরু হলে আপনি অফলাইনে গেলেও বা অ্যাপ বন্ধ করলেও কাজ সারিতে থেকে যাবে — অ্যাপ আবার খুললেই অটো রিজিউম হবে।</p>
@@ -442,17 +442,22 @@ h2{font-size:19px}
     <!-- STORY VIDEO -->
     <section class="view" id="view-story">
       <div class="card">
-        <div class="between"><h3 class="mb">📖 গল্প ভিডিও বানান</h3><span class="chip chip-acc">লেখা → ভিডিও</span></div>
-        <p class="muted small" style="line-height:1.6">টপিক লিখুন → সিনে ভাগ হবে → চরিত্র ও ব্যাকগ্রাউন্ড বেছে নিন → ভয়েস দিন → ভিডিও বানান।</p>
+        <div class="between"><h3 class="mb">📜 স্ক্রিপ্ট থেকে ভিডিও</h3><span class="chip chip-acc">স্ক্রিপ্ট → ভয়েস → ভিডিও</span></div>
+        <p class="muted small" style="line-height:1.6">শুধু স্ক্রিপ্ট দিন আর ভয়েসের ঘরে ভয়েসের স্ক্রিপ্ট দিন — অ্যাপ নিজে ভয়েস বানিয়ে, সিন সাজিয়ে, ভিডিও রেডি করে দেবে। দুটি আলাদা ধরন আছে — যেটা চান সেটা বেছে নিন:</p>
+        <div class="sv-tabs mt" id="svStyleTabs">
+          <button class="on" data-k="2d" onclick="storyStyle('2d')">🎭 2D অ্যানিমেশন</button>
+          <button data-k="motion" onclick="storyStyle('motion')">✨ মোশন গ্রাফিক্স ভিডিও</button>
+        </div>
+        <p class="muted small mt" id="svStyleHint" style="line-height:1.6">কার্টুন চরিত্র, গ্রামবাংলা ব্যাকগ্রাউন্ড ও ন্যারেশন — ভূতের গ্রামের গল্প বা এককথকের গল্পের মতো।</p>
         <div class="fgroup mt"><label class="lbl">গল্পের শিরোনাম</label><input id="svTitle" class="inp" placeholder="যেমন: দাদির কোল"></div>
         <div class="sv-tabs" id="svTabs">
-          <button class="on" data-k="text" onclick="storyTab('text')">✍️ লেখা থেকে</button>
+          <button class="on" data-k="text" onclick="storyTab('text')">📜 স্ক্রিপ্ট থেকে</button>
           <button data-k="json" onclick="storyTab('json')">📋 JSON Paste</button>
           <button data-k="srt" onclick="storyTab('srt')">📄 SRT</button>
         </div>
         <div id="svTextBox">
           <textarea id="svText" class="inp" rows="6" placeholder="গল্পটি বাংলায় লিখুন… যেমন: এক ছিল এক ছোট্ট গ্রাম। সেই গ্রামে থাকত এক দাদি।"></textarea>
-          <div class="row mt"><button class="btn" onclick="splitStoryUI()">✂️ সিনে ভাগ করুন</button></div>
+          <div class="row mt" style="flex-wrap:wrap"><button class="btn" onclick="splitStoryUI()">✂️ সিনে ভাগ করুন</button><button class="btn btn-ghost" onclick="loadSampleScript('ghost')">👻 ভূতের গ্রামের গল্প</button><button class="btn btn-ghost" onclick="loadSampleScript('solo')">💪 একা শুরুর গল্প</button><button class="btn btn-ghost" onclick="loadSampleScript('motion')">📱 অ্যাপ প্রোমো (মোশন)</button></div>
         </div>
         <div id="svJsonBox" style="display:none">
           <textarea id="svJson" class="inp" rows="6" placeholder='{"title":"গল্প","scenes":[{"text":"এক ছিল রাজা","sub":"এক ছিল রাজা","dur":4,"anim":"up"}]}'></textarea>
@@ -478,7 +483,8 @@ h2{font-size:19px}
 
       <div class="card mt">
         <h3 class="mb">🎙️ ভয়েস</h3>
-        <div class="sv-voice" id="svVoiceRow"></div>
+        <p class="muted small" style="line-height:1.6">ভিডিওর ডিফল্ট কণ্ঠ বেছে নিন — প্রতিটি সিনে আলাদা কণ্ঠও বসাতে পারবেন (নিচে সিনের এডিটরে)। একই চরিত্র সবসময় একই কণ্ঠে বলবে। <b>সত্যি কথা:</b> বিল্ট-ইন কণ্ঠগুলো পরিষ্কার কিন্তু রোবটের মতো শোনায় — মানুষের মতো মিষ্টি কণ্ঠ চাইলে নিজের ভয়েস আপলোড করুন, সেটাই সবচেয়ে ভালো শোনায়।</p>
+        <div class="sv-voice mt" id="svVoiceRow"></div>
         <div id="svVoiceUploadBox" style="display:none" class="mt">
           <label class="file-drop" style="display:block"><b>🎵 নিজের ভয়েস/অডিও আপলোড করুন</b><br><span id="svVoiceFileName">MP3 / WAV / M4A / OGG — ভিডিওর সিন এই ভয়েসের গতিতে চলবে</span><input type="file" id="svVoiceFile" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac" hidden onchange="voiceFilePicked(this)"></label>
           <p class="muted small mt" style="line-height:1.6">ভয়েস আপলোড করলে প্রতিটি সিনের দৈর্ঘ্য ভয়েসের কথার দৈর্ঘ্য অনুযায়ী বদলে যাবে (নীরবতা দেখে ভাগ করা হয়; SRT-র সময় থাকলে সেই সময়ই ব্যবহার হয়)।</p>
@@ -490,12 +496,18 @@ h2{font-size:19px}
         <audio id="svVoiceAudio" style="display:none" controls></audio>
       </div>
 
-      <div class="card mt">
+      <div class="card mt" id="svMotionCard" style="display:none">
+        <h3 class="mb">✨ মোশন গ্রাফিক্স টেমপ্লেট</h3>
+        <p class="muted small" style="line-height:1.6">অ্যানিমেটেড টেক্সট, গ্লাস প্যানেল ও মসৃণ ক্যামেরা — প্রোডাক্ট প্রোমো/এক্সপ্লেইনার/বিজ্ঞাপনের মতো। এই ধরনে কার্টুন চরিত্র থাকে না।</p>
+        <div class="sv-tpl mt" id="svMotionTemplates"></div>
+      </div>
+
+      <div class="card mt" id="svCharCard">
         <h3 class="mb">🎭 চরিত্র বেছে নিন <span class="muted small">(বেছে নেওয়া চরিত্র সিনে বসবে)</span></h3>
         <div class="sv-picker" id="svCharPicker"></div>
       </div>
 
-      <div class="card mt">
+      <div class="card mt" id="svBgCard">
         <h3 class="mb">🏡 ব্যাকগ্রাউন্ড — গ্রামবাংলা রূপকথা</h3>
         <div class="sv-picker" id="svBgPicker"></div>
         <h3 class="mb mt">🧺 প্রপস <span class="muted small">(গল্পের শব্দ দেখে অটো বসে, নিজেও বদলাতে পারবেন)</span></h3>
@@ -781,11 +793,23 @@ function toast(msg){
   if(me&&me.settings&&me.settings.notifySound){try{const ctx=new (window.AudioContext||window.webkitAudioContext)();const o=ctx.createOscillator();const g=ctx.createGain();o.frequency.value=880;g.gain.value=0.06;o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+0.15)}catch(e){}}
   setTimeout(()=>d.remove(),4500);
 }
-async function api(path,opts){
-  const r=await fetch(path,opts);
-  const t=await r.text(); let d={}; try{d=JSON.parse(t)}catch(e){}
-  if(!r.ok) throw new Error(d.error||('Error '+r.status));
-  return d;
+// Every server call has a timeout: previously a bare fetch() with no
+// timeout meant a stalled server left the button stuck on
+// "কাজ শুরু হচ্ছে…" forever. Now it aborts (default 30s) and the
+// caller re-enables the button with a clear Bengali message.
+async function api(path,opts,timeoutMs){
+  const ms=timeoutMs||30000;
+  const ctrl=new AbortController();
+  const t=setTimeout(()=>ctrl.abort(),ms);
+  try{
+    const r=await fetch(path,Object.assign({},opts||{},{signal:ctrl.signal}));
+    const txt=await r.text(); let d={}; try{d=JSON.parse(txt)}catch(e){}
+    if(!r.ok) throw new Error(d.error||('Error '+r.status));
+    return d;
+  }catch(e){
+    if(e&&e.name==='AbortError') throw new Error('সার্ভার সাড়া দিচ্ছে না — আবার চেষ্টা করুন');
+    throw e;
+  }finally{clearTimeout(t)}
 }
 function fmtTime(s){s=Math.max(0,Math.round(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+':':'')+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0')}
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -927,6 +951,7 @@ function renderOutFolder(){
   const of=$('outFolder'); if(of) of.textContent=eff||'';
   const inp=$('outFolderInput'); if(inp){ inp.value=(me&&me.settings&&me.settings.outputFolder)||''; inp.placeholder=defaultOutRoot||''; }
   const ch=$('createOutHint'); if(ch) ch.textContent=eff?('💾 ভিডিও সেভ হবে: '+eff):'';
+  const jof=$('jobOutFolder'); if(jof) jof.placeholder=eff?('যেমন: '+eff):'খালি রাখলে ডিফল্ট ফোল্ডারে সেভ হবে';
 }
 async function saveOutputFolder(){
   if(!me) return;
@@ -1210,7 +1235,7 @@ async function createBatch(){
   if(!urls.length){ toast('কমপক্ষে একটি সঠিক লিংক দিন',true); return; }
   $('createBtn').disabled=true;
   try{
-    const res=await api('/api/jobs/batch',{method:'POST',body:JSON.stringify({urls,mode:mode,aspect:segVal('segAspect'),quality:parseInt(segVal('segQuality')),reelLen:parseInt(segVal('segReelLen')),storyMins:parseInt(segVal('segStoryMins')),fit:segVal('segFit'),subtitles:$('optSubtitles').checked,subLang:segVal('segSubLang'),speed:parseFloat(segVal('segSpeed')),zoom:$('optZoom').checked,enhance:$('optEnhance').checked,fade:$('optFade').checked,silenceCut:$('optSilence').checked,useBrand:$('optBrand').checked,liveMinutes:parseInt($('liveMinutes').value)||0})});
+    const res=await api('/api/jobs/batch',{method:'POST',body:JSON.stringify({urls,mode:mode,aspect:segVal('segAspect'),quality:parseInt(segVal('segQuality')),reelLen:parseInt(segVal('segReelLen')),storyMins:parseInt(segVal('segStoryMins')),fit:segVal('segFit'),subtitles:$('optSubtitles').checked,subLang:segVal('segSubLang'),speed:parseFloat(segVal('segSpeed')),zoom:$('optZoom').checked,enhance:$('optEnhance').checked,fade:$('optFade').checked,silenceCut:$('optSilence').checked,useBrand:$('optBrand').checked,liveMinutes:parseInt($('liveMinutes').value)||0})},30000);
     toast(res.jobs.length+'টি ভিডিও সারিতে যোগ হয়েছে ✓'); showView('history');
   }catch(e){ toast(e.message,true); }
   $('createBtn').disabled=false;
@@ -1236,7 +1261,7 @@ async function createJob(){
   fxFields(fd);
   $('createBtn').disabled=true;$('createBtn').textContent='কাজ শুরু হচ্ছে…';
   try{
-    const d=await api('/api/jobs',{method:'POST',body:fd});
+    const d=await api('/api/jobs',{method:'POST',body:fd},30000);
     toast('কাজ শুরু হয়েছে! অফলাইনে গেলেও চলতে থাকবে।');
     openJob(d.job.id);
   }catch(e){toast(e.message)}
@@ -1485,21 +1510,67 @@ function openModal(id){$(id).classList.add('on')}
 function closeModal(id){$(id).classList.remove('on');const v=$('editPreview');if(v)v.pause()}
 
 // ---------- story video ----------
-let sv={scenes:[],sel:0,title:'',aspect:'9:16',quality:720,voiceMode:'tts-female',voiceFile:null,charId:'',bgId:'',meta:null,frames:[],fidx:0,timer:null,playing:false,videoOnly:false,safeZone:false,renderJobId:0};
+let sv={scenes:[],sel:0,title:'',aspect:'9:16',quality:720,voiceMode:'tts-female',voiceFile:null,charId:'',bgId:'',meta:null,frames:[],fidx:0,timer:null,playing:false,videoOnly:false,safeZone:false,renderJobId:0,style:'2d',motionTemplate:'product',charVoices:{}};
 function bnD(n){return String(n).replace(/[0-9]/g,d=>'০১২৩৪৫৬৭৮৯'[+d])}
-function svApi(p,o){return api(p,o)}
+function svApi(p,o,t){return api(p,o,t)}
+// Two separate script-to-video modes: '2d' (cartoon animation) and
+// 'motion' (motion graphics). Never merged — each has its own look.
+function storyStyle(k){
+  sv.style=k;
+  document.querySelectorAll('#svStyleTabs button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));
+  $('svMotionCard').style.display=k==='motion'?'block':'none';
+  $('svCharCard').style.display=k==='motion'?'none':'block';
+  $('svBgCard').style.display=k==='motion'?'none':'block';
+  $('svStyleHint').textContent=k==='motion'?'অ্যানিমেটেড টেক্সট, গ্লাস প্যানেল ও মসৃণ ক্যামেরা — প্রোডাক্ট প্রোমো/এক্সপ্লেইনার/বিজনেস বিজ্ঞাপনের মতো। কার্টুন চরিত্র থাকবে না।':'কার্টুন চরিত্র, গ্রামবাংলা ব্যাকগ্রাউন্ড ও ন্যারেশন — ভূতের গ্রামের গল্প বা এককথকের গল্পের মতো।';
+  $('svRenderBtn').textContent=k==='motion'?'✨ মোশন গ্রাফিক্স ভিডিও বানান':'🎬 ভিডিও বানান';
+  if(sv.scenes.length)previewStoryUI();
+}
+function renderMotionTemplates(){
+  const m=sv.meta; if(!m||!m.motionTemplates)return;
+  $('svMotionTemplates').innerHTML=m.motionTemplates.map(t=>`<div class="sv-tpl-card ${t.id===sv.motionTemplate?'on':''}" onclick="pickMotionTemplate('${t.id}')" style="border-top:4px solid ${t.accent}"><b>${esc(t.name)}</b><div class="muted small" style="margin-top:6px;line-height:1.6">${esc(t.desc)}</div></div>`).join('');
+}
+function pickMotionTemplate(id){sv.motionTemplate=id; renderMotionTemplates(); if(sv.scenes.length)previewStoryUI();}
+// Sample scripts in the exact target styles: spooky village story,
+// single-narrator motivational piece, and a motion-graphics app promo.
+const SAMPLE_SCRIPTS={
+  ghost:'মাঝরাতে ঘড়িতে বারোটা বাজল। পুরনো বাড়ির জানালায় আলো জ্বলে উঠল। রহিম হাতে লণ্ঠন নিয়ে সিঁড়ি বেয়ে উঠল। হঠাৎ অন্ধকারে দুটো লাল চোখ জ্বলে উঠল। রহিম পেছনে ফিরে তাকাল, কিন্তু কেউ ছিল না।',
+  solo:'পাঁচ বছর আমি শুধু হ্যাঁ বলেছি। না বলতে পারিনি বলেই নিজের স্বপ্ন হারিয়েছি। আজ থেকে আমি শিখছি — না বলা মানে স্বার্থপরতা নয়, নিজেকে ভালোবাসা। একান্ত শুরু, আজ থেকেই।',
+  motion:'আপনার ব্যবসা কি এখনও অফলাইনে? আমাদের অ্যাপ দিয়ে অর্ডার নিন অনলাইনে। মাত্র এক ক্লিকে অর্ডার, পেমেন্ট আর ডেলিভারি। আজই ডাউনলোড করুন।'
+};
+async function loadSampleScript(k){
+  const t=SAMPLE_SCRIPTS[k]; if(!t)return;
+  if(k==='motion'){storyStyle('motion'); sv.motionTemplate='app'; renderMotionTemplates();}
+  else{storyStyle('2d');}
+  $('svText').value=t; storyTab('text');
+  try{
+    const d=await parseVia('text',t);
+    setScenes(d.scenes,k==='ghost'?'ভূতের গ্রামের গল্প':k==='solo'?'একা শুরুর গল্প':'অ্যাপ প্রোমো');
+    if(k==='solo'){ // one narrator, one voice — same voice all through
+      sv.charId='purush'; renderCharPicker();
+      sv.scenes.forEach(s=>{s.char='purush'; s.voice='tts-deep';});
+      renderSceneChips(); renderSceneEdit(); previewStoryUI();
+    }
+    if(k==='ghost'){ // spooky night: story voice + night background
+      sv.voiceMode='tts-story'; setVoiceMode('tts-story');
+    }
+    toast(d.scenes.length+'টি সিন বানানো হয়েছে ✓ — ভয়েস বেছে নিয়ে ভিডিও বানান');
+  }catch(e){toast(e.message)}
+}
 async function loadStoryMeta(){
   if(sv.meta)return sv.meta;
   try{
     sv.meta=await svApi('/api/story/meta');
     if(sv.meta.voiceEngine&&!sv.meta.voiceEngine.available)toast(sv.meta.voiceEngine.hint);
-    renderVoicePicker(); renderCharPicker(); renderBgPicker(); renderPropPicker(); renderTemplates();
+    renderVoicePicker(); renderCharPicker(); renderBgPicker(); renderPropPicker(); renderTemplates(); renderMotionTemplates();
   }catch(e){toast(e.message)}
   return sv.meta;
 }
+function voiceEmoji(id){
+  return {upload:'🎵 ', 'tts-female':'👩 ', 'tts-male':'👨 ', 'tts-story':'📖 ', 'tts-sweet':'💖 ', 'tts-deep':'🎙️ ', 'tts-anchor':'📢 ', 'tts-child':'🧒 ', 'tts-old':'👴 '}[id]||'🎙️ ';
+}
 function renderVoicePicker(){
   const m=sv.meta; if(!m)return;
-  $('svVoiceRow').innerHTML=m.voices.map(v=>`<button data-v="${v.id}" class="${v.id===sv.voiceMode?'on':''}" onclick="setVoiceMode('${v.id}')" title="${esc(v.desc)}">${v.id==='upload'?'🎵 ':v.id==='tts-female'?'👩 ':v.id==='tts-male'?'👨 ':'📖 '}${esc(v.name)}</button>`).join('');
+  $('svVoiceRow').innerHTML=m.voices.map(v=>`<button data-v="${v.id}" class="${v.id===sv.voiceMode?'on':''}" onclick="setVoiceMode('${v.id}')" title="${esc(v.desc)}">${voiceEmoji(v.id)}${esc(v.name)}</button>`).join('');
   $('svVoiceUploadBox').style.display=sv.voiceMode==='upload'?'block':'none';
 }
 function setVoiceMode(id){
@@ -1520,6 +1591,20 @@ async function previewVoiceUI(){
     const d=await svApi('/api/story/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({voice:sv.voiceMode,text})});
     const a=$('svVoiceAudio'); a.src=d.audio; a.style.display='block'; a.play();
     $('svVoiceStatus').textContent='▶️ শুনুন — '+(sv.meta.voices.find(v=>v.id===sv.voiceMode)||{}).name+' ('+d.duration.toFixed(1)+'s)';
+  }catch(e){$('svVoiceStatus').textContent=e.message}
+}
+// Preview THIS line in THIS line's cast voice (per-line voice casting).
+async function previewSceneVoice(){
+  const s=sv.scenes[sv.sel]; if(!s){toast('আগে সিন বানান');return}
+  const voice=s.voice||sv.voiceMode;
+  if(voice==='upload'){toast('আপলোড করা ভয়েসের প্রিভিউ নেই — ফাইলটি শুনে নিন');return}
+  const text=s.sub||s.text;
+  $('svVoiceStatus').textContent='কণ্ঠ বানানো হচ্ছে…';
+  try{
+    const d=await svApi('/api/story/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({voice,text})});
+    const a=$('svVoiceAudio'); a.src=d.audio; a.style.display='block'; a.play();
+    const vn=(sv.meta.voices.find(v=>v.id===voice)||{}).name||voice;
+    $('svVoiceStatus').textContent='▶️ সিন '+(sv.sel+1)+' — '+vn+' ('+d.duration.toFixed(1)+'s)';
   }catch(e){$('svVoiceStatus').textContent=e.message}
 }
 function renderCharPicker(){
@@ -1649,7 +1734,13 @@ async function srtFilePicked(inp){
   }catch(e){$('svSrtErr').textContent='ফাইলটি পড়া যায়নি';}
 }
 function setScenes(scenes,title){
-  sv.scenes=scenes.map(s=>({text:s.text||'',sub:s.sub||s.text||'',dur:s.dur||4.5,anim:s.anim||'zoom',char:s.char||sv.charId||'',bg:s.bg||sv.bgId||'',props:s.props||[],start:s.start||0,end:s.end||0}));
+  sv.scenes=scenes.map(s=>{
+    const sc={text:s.text||'',sub:s.sub||s.text||'',dur:s.dur||4.5,anim:s.anim||'zoom',char:s.char||sv.charId||'',bg:s.bg||sv.bgId||'',props:s.props||[],start:s.start||0,end:s.end||0,voice:s.voice||''};
+    // Same voice consistency: if this character was already cast to a
+    // voice in this project, keep speaking in that same voice.
+    if(!sc.voice&&sc.char&&sv.charVoices[sc.char])sc.voice=sv.charVoices[sc.char];
+    return sc;
+  });
   sv.title=title||sv.title||'গল্প ভিডিও';
   sv.sel=0;
   $('svTitle').value=sv.title;
@@ -1658,30 +1749,48 @@ function setScenes(scenes,title){
   renderSceneChips(); selectScene(0); previewStoryUI();
 }
 function bnDur(d){return d.toFixed(1).replace('.',',')+'s'}
+function voiceShort(id){
+  const v=(sv.meta&&sv.meta.voices||[]).find(x=>x.id===id);
+  return v?v.name.replace(' কণ্ঠ',''):id;
+}
 function renderSceneChips(){
   const total=sv.scenes.reduce((a,s)=>a+(s.dur||0),0);
   $('svSceneCount').textContent='('+sv.scenes.length+'টি সিন · মোট '+total.toFixed(1)+'s)';
-  $('svChips').innerHTML=sv.scenes.map((s,i)=>`<button class="sv-chip ${i===sv.sel?'on':''}" onclick="selectScene(${i})">${bnD(i+1)}. ${esc((s.text||'').slice(0,14))} <span class="dur">${bnDur(s.dur||4.5)}</span></button>`).join('');
+  $('svChips').innerHTML=sv.scenes.map((s,i)=>`<button class="sv-chip ${i===sv.sel?'on':''}" onclick="selectScene(${i})">${bnD(i+1)}. ${esc((s.text||'').slice(0,14))}${s.voice?' 🎙️'+esc(voiceShort(s.voice)):''} <span class="dur">${bnDur(s.dur||4.5)}</span></button>`).join('');
 }
 function selectScene(i){
   sv.sel=i; renderSceneChips(); renderSceneEdit(); refreshPropPicker(); showFrame(i);
 }
 function renderSceneEdit(){
   const s=sv.scenes[sv.sel]; if(!s){$('svSceneEdit').innerHTML='';return}
-  const m=sv.meta||{characters:[],backgrounds:[],props:[]};
+  const m=sv.meta||{characters:[],backgrounds:[],props:[],voices:[]};
+  const ttsVoices=(m.voices||[]).filter(v=>v.kind==='tts');
   $('svSceneEdit').innerHTML=`
     <div class="fgroup"><label class="lbl">সিন ${bnD(sv.sel+1)}-এর লেখা</label><textarea id="svEditText" class="inp" rows="2" onchange="editSceneField('text',this.value)">${esc(s.text)}</textarea></div>
     <div class="opt-grid">
-      <div><label class="lbl">সাবটাইটেল / ভয়েসের লেখা</label><input id="svEditSub" class="inp" value="${esc(s.sub||'')}" onchange="editSceneField('sub',this.value)"></div>
+      <div><label class="lbl">ভয়েসের লেখা — এই লাইনে যা বলবে</label><input id="svEditSub" class="inp" value="${esc(s.sub||'')}" onchange="editSceneField('sub',this.value)"></div>
+      <div><label class="lbl">🎙️ এই লাইনের কণ্ঠ</label><select class="inp" onchange="editSceneVoice(this.value)"><option value="">— ভিডিওর ডিফল্ট কণ্ঠ —</option>${ttsVoices.map(v=>`<option value="${v.id}" ${s.voice===v.id?'selected':''}>${esc(v.name)}</option>`).join('')}</select></div>
+      <div><label class="lbl">&nbsp;</label><button class="btn btn-ghost btn-sm" onclick="previewSceneVoice()">🔊 এই লাইনটি শুনুন</button></div>
       <div><label class="lbl">দৈর্ঘ্য (সেকেন্ড)</label><input class="inp" type="number" min="2" max="12" step="0.5" value="${s.dur}" onchange="editSceneField('dur',parseFloat(this.value)||4.5)"></div>
       <div><label class="lbl">অ্যানিমেশন</label><div class="seg">${['zoom','up','down','left','right','fade','none'].map(a=>`<button class="${s.anim===a?'on':''}" onclick="editSceneField('anim','${a}')">${a}</button>`).join('')}</div></div>
       <div><label class="lbl">চরিত্র</label><select class="inp" onchange="editSceneField('char',this.value)"><option value="">— অটো —</option>${m.characters.map(c=>`<option value="${c.id}" ${s.char===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
       <div><label class="lbl">ব্যাকগ্রাউন্ড</label><select class="inp" onchange="editSceneField('bg',this.value)"><option value="">— অটো —</option>${m.backgrounds.map(b=>`<option value="${b.id}" ${s.bg===b.id?'selected':''}>${esc(b.name)}</option>`).join('')}</select></div>
     </div>`;
 }
+function editSceneVoice(v){
+  const s=sv.scenes[sv.sel]; if(!s)return;
+  s.voice=v||'';
+  // Remember this character's voice: the same character always
+  // speaks in the same voice through the whole video.
+  if(s.char&&v)sv.charVoices[s.char]=v;
+  renderSceneChips(); previewStoryUI();
+}
 function editSceneField(k,v){
   const s=sv.scenes[sv.sel]; if(!s)return;
-  s[k]=v; renderSceneChips(); previewStoryUI();
+  s[k]=v;
+  // Changing the character applies its remembered voice, if any.
+  if(k==='char'&&v&&sv.charVoices[v]&&!s.voice){s.voice=sv.charVoices[v]; renderSceneEdit();}
+  renderSceneChips(); previewStoryUI();
 }
 function stageSize(){
   const m={'9:16':[300,533],'16:9':[420,236],'1:1':[360,360],'4:5':[320,400]};
@@ -1696,7 +1805,7 @@ function setStoryAspect(a){
 async function previewStoryUI(){
   if(!sv.scenes.length)return;
   try{
-    const d=await svApi('/api/story/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scenes:sv.scenes,aspect:sv.aspect})});
+    const d=await svApi('/api/story/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scenes:sv.scenes,aspect:sv.aspect,style:sv.style,motionTemplate:sv.motionTemplate})});
     sv.frames=d.frames; sv.fidx=0;
     $('svPreviewInfo').textContent=sv.frames.length+'টি সিন · '+sv.aspect;
     showFrame(0);
@@ -1749,13 +1858,18 @@ async function renderStoryUI(){
   $('svResultVideo').style.display='none';
   try{
     const fd=new FormData();
-    fd.append('title',$('svTitle').value.trim()||'গল্প ভিডিও');
+    fd.append('title',$('svTitle').value.trim()||(sv.style==='motion'?'মোশন গ্রাফিক্স ভিডিও':'গল্প ভিডিও'));
     fd.append('aspect',sv.aspect);
     fd.append('quality',String(sv.quality));
     fd.append('voiceMode',sv.voiceMode);
+    fd.append('style',sv.style);
+    fd.append('motionTemplate',sv.motionTemplate);
     fd.append('scenes',JSON.stringify(sv.scenes));
     if(sv.voiceFile)fd.append('voiceFile',sv.voiceFile);
-    const d=await fetch('/api/story/render',{method:'POST',body:fd}).then(async r=>{const t=await r.text();let j={};try{j=JSON.parse(t)}catch(e){} if(!r.ok)throw new Error(j.error||('Error '+r.status)); return j;});
+    // api() has a 60s timeout: the render POST only queues the job,
+    // so a stall here means the server is wedged — the button must
+    // never stay stuck on "ভিডিও বানানো হচ্ছে…" forever.
+    const d=await api('/api/story/render',{method:'POST',body:fd},60000);
     sv.renderJobId=d.job.id;
     $('svRenderStatus').innerHTML='<p class="muted">⏳ কাজ #'+d.job.id+' সারিতে — রেন্ডার হচ্ছে…</p>';
     pollStoryJob(d.job.id);
@@ -1766,9 +1880,9 @@ async function pollStoryJob(id){
     const d=await svApi('/api/jobs/'+id);
     const j=d.job;
     if(j.status==='done'&&j.outputs&&j.outputs[0]){
-      $('svRenderStatus').innerHTML='<p style="color:var(--ok)">✓ গল্প ভিডিও তৈরি! মোট '+(j.duration||0).toFixed(1)+' সেকেন্ড।</p>';
+      $('svRenderStatus').innerHTML='<p style="color:var(--ok)">✓ '+(sv.style==='motion'?'মোশন গ্রাফিক্স ভিডিও':'গল্প ভিডিও')+' তৈরি! মোট '+(j.duration||0).toFixed(1)+' সেকেন্ড।</p>';
       const v=$('svResultVideo'); v.src='/api/jobs/'+id+'/outputs/0/stream'; v.style.display='block';
-      $('svRenderBtn').disabled=false; toast('গল্প ভিডিও তৈরি ✓'); loadJobs(true); return;
+      $('svRenderBtn').disabled=false; toast('ভিডিও তৈরি ✓'); loadJobs(true); return;
     }
     if(j.status==='error'){
       $('svRenderStatus').innerHTML='<p style="color:var(--err)">সমস্যা: '+esc(j.error||'রেন্ডার ব্যর্থ')+'</p>';

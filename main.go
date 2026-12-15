@@ -149,6 +149,8 @@ type Job struct {
 	StoryScenes   []StoryScene `json:"storyScenes,omitempty"`
 	StoryVoice    string       `json:"storyVoice,omitempty"`
 	StoryVoiceExt string       `json:"storyVoiceExt,omitempty"`
+	StoryStyle    string       `json:"storyStyle,omitempty"`    // 2d (cartoon) or motion (motion graphics); storyvideo only
+	MotionTemplate string      `json:"motionTemplate,omitempty"` // motion-graphics template id; storyvideo+motion only
 	ReelLen       int          `json:"reelLen"`
 	ReelCount     int          `json:"reelCount"`
 	StoryMins     int          `json:"storyMins"`

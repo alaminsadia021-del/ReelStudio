@@ -443,3 +443,135 @@ func TestRenderOneStoryScene(t *testing.T) {
 		t.Fatalf("segment has wrong resolution:\n%s", s)
 	}
 }
+
+// TestPerLineVoices: the same spoken line cast to different voices
+// must render different audio — this is the per-line voice casting
+// (each scene's Voice wins over the video default).
+func TestPerLineVoices(t *testing.T) {
+	storyTestSetup(t)
+	if findTTSEngine() == "" {
+		t.Skip("espeak-ng not available")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	tmp := t.TempDir()
+	text := "এক ছিল এক ছোট্ট গ্রাম, সেখানে থাকত এক দাদি।"
+	scenes := []StoryScene{
+		{Text: text, Sub: text, Voice: "tts-female", Dur: 4.5},
+		{Text: text, Sub: text, Voice: "tts-deep", Dur: 4.5},
+		{Text: text, Sub: text, Dur: 4.5}, // no voice → video default
+	}
+	aligned, err := alignScenesToTTS(ctx, storyVoiceByID("tts-male"), scenes, tmp)
+	if err != nil {
+		t.Fatalf("alignScenesToTTS: %v", err)
+	}
+	if len(aligned) != 3 {
+		t.Fatalf("expected 3 aligned scenes, got %d", len(aligned))
+	}
+	hashes := make([]string, 3)
+	for i, a := range aligned {
+		b, err := os.ReadFile(a.Audio)
+		if err != nil || len(b) < 1000 {
+			t.Fatalf("scene %d audio missing/small: %v %d", i, err, len(b))
+		}
+		hashes[i] = string(b[64:128])
+	}
+	if hashes[0] == hashes[1] {
+		t.Fatal("female and deep voice audio identical for the same line — per-line casting broken")
+	}
+	if hashes[1] == hashes[2] {
+		t.Fatal("deep voice and default (male) voice audio identical — default fallback broken")
+	}
+	if hashes[0] == hashes[2] {
+		t.Fatal("female voice and default (male) voice audio identical — per-line casting broken")
+	}
+}
+
+// TestValidateScenesVoice: an unknown per-line voice must be rejected
+// with a Bengali error; a known one passes.
+func TestValidateScenesVoice(t *testing.T) {
+	if _, err := validateScenes([]StoryScene{{Text: "এক ছিল রাজা।", Voice: "tts-nope"}}); err == nil || !strings.Contains(err.Error(), "কণ্ঠ") {
+		t.Fatalf("unknown voice should be rejected with a Bengali error, got: %v", err)
+	}
+	if _, err := validateScenes([]StoryScene{{Text: "এক ছিল রাজা।", Voice: "tts-child"}}); err != nil {
+		t.Fatalf("known voice rejected: %v", err)
+	}
+	if _, err := validateScenes([]StoryScene{{Text: "এক ছিল রাজা।"}}); err != nil {
+		t.Fatalf("empty voice (default) rejected: %v", err)
+	}
+}
+
+// TestMotionFrame: every motion template composes a valid, non-blank
+// frame at the requested size, and templates differ from each other.
+func TestMotionFrame(t *testing.T) {
+	storyTestSetup(t)
+	sc := StoryScene{Text: "আপনার ব্যবসা কি এখনও অফলাইনে?", Sub: "আপনার ব্যবসা কি এখনও অফলাইনে?", Dur: 5}
+	var first []byte
+	for _, tpl := range motionTemplates {
+		img := composeMotionFrame(tpl, sc, 360, 640)
+		if img.Bounds().Dx() != 360 || img.Bounds().Dy() != 640 {
+			t.Fatalf("template %s: wrong size %v", tpl.ID, img.Bounds())
+		}
+		b := pngBytes(img)
+		if len(b) < 5000 {
+			t.Fatalf("template %s: frame suspiciously small (%d bytes)", tpl.ID, len(b))
+		}
+		// non-blank: corners must not all be the same colour
+		c0 := img.RGBAAt(0, 0)
+		c1 := img.RGBAAt(359, 639)
+		c2 := img.RGBAAt(180, 320)
+		if c0 == c1 && c1 == c2 {
+			t.Fatalf("template %s: frame looks blank", tpl.ID)
+		}
+		if first == nil {
+			first = b
+		} else if string(first) == string(b) {
+			t.Fatalf("templates produce identical frames — palettes not applied")
+		}
+	}
+}
+
+// TestRenderOneMotionScene: a motion-graphics scene renders to a valid
+// mp4 with video + audio at the right resolution.
+func TestRenderOneMotionScene(t *testing.T) {
+	storyTestSetup(t)
+	if findTTSEngine() == "" {
+		t.Skip("espeak-ng not available")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	tmp := t.TempDir()
+	job := &Job{Aspect: "9:16", Quality: 480, MotionTemplate: "product"}
+	asc := alignedScene{
+		Scene: StoryScene{Text: "আপনার ব্যবসা কি এখনও অফলাইনে?", Sub: "আপনার ব্যবসা কি এখনও অফলাইনে?", Dur: 4.5, Anim: "zoom"},
+		Dur:   4.5,
+	}
+	wav := filepath.Join(tmp, "tts.wav")
+	d, err := synthVoice(ctx, storyVoices[0], asc.Scene.voiceText(), wav)
+	if err != nil {
+		t.Fatalf("synth: %v", err)
+	}
+	asc.Audio = wav
+	if d+0.5 > asc.Dur {
+		asc.Dur = d + 0.5
+	}
+	seg := filepath.Join(tmp, "seg.mp4")
+	if err := renderMotionScene(ctx, job, asc, filepath.Join(tmp, "sc"), seg, nil); err != nil {
+		t.Fatalf("renderMotionScene failed: %v", err)
+	}
+	st, err := os.Stat(seg)
+	if err != nil || st.Size() < 10000 {
+		t.Fatalf("segment missing/small: %v size %d", err, st.Size())
+	}
+	out, err := exec.Command(ffmpegPath, "-i", seg, "-f", "null", "-").CombinedOutput()
+	if err != nil {
+		t.Fatalf("probe segment: %v\n%s", err, out)
+	}
+	s := string(out)
+	if !strings.Contains(s, "Video:") || !strings.Contains(s, "Audio:") {
+		t.Fatalf("segment lacks video+audio streams:\n%s", s)
+	}
+	if !strings.Contains(s, "720x1280") && !strings.Contains(s, "480x854") {
+		t.Fatalf("segment has wrong resolution:\n%s", s)
+	}
+}

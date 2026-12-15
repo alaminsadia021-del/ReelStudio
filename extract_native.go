@@ -70,7 +70,11 @@ func nativeHTTPClient() *http.Client {
 			TLSHandshakeTimeout: 15 * time.Second,
 			ForceAttemptHTTP2:   true,
 		}
-		nativeClient = &http.Client{Transport: tr}
+	// Total timeout: previously the client had NO overall timeout, so
+	// a server that accepts the connection and then never sends data
+	// (a tarpit / stalled Facebook page) blocked the extractor — and
+	// the job — forever. 60s bounds any single request.
+	nativeClient = &http.Client{Transport: tr, Timeout: 60 * time.Second}
 	})
 	return nativeClient
 }

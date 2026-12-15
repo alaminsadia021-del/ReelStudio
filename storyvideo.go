@@ -36,6 +36,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,6 +56,11 @@ type StoryScene struct {
 	Char  string   `json:"char,omitempty"`
 	Bg    string   `json:"bg,omitempty"`
 	Props []string `json:"props,omitempty"`
+	// Voice overrides the video's default voice for THIS line only
+	// (tts-female / tts-male / tts-story / …). Empty = use the video
+	// default. This is what keeps one character speaking in the same
+	// voice through the whole video: the voice is cast per line.
+	Voice string   `json:"voice,omitempty"`
 	Start float64  `json:"start,omitempty"` // SRT timing (seconds) — used to slice an uploaded voice
 	End   float64  `json:"end,omitempty"`
 }
@@ -88,11 +94,33 @@ type StoryVoice struct {
 	Speed int    `json:"speed,omitempty"`
 }
 
+// Built-in Bengali TTS voices (espeak-ng voice "bn" with different
+// pitch/speed — each renders genuinely different audio). Same voice
+// ID = same pitch/speed every time, so a character cast to a voice
+// always speaks in that same voice through the whole video.
+// NOTE (honest): these are clear but robotic — a real human voice
+// (uploaded) always sounds best. The UI says so.
 var storyVoices = []StoryVoice{
 	{ID: "tts-female", Name: "নারী কণ্ঠ", Desc: "মিষ্টি নারী কণ্ঠে গল্প শোনাবে", Kind: "tts", Pitch: 75, Speed: 155},
 	{ID: "tts-male", Name: "পুরুষ কণ্ঠ", Desc: "ভারী পুরুষ কণ্ঠে গল্প শোনাবে", Kind: "tts", Pitch: 25, Speed: 145},
 	{ID: "tts-story", Name: "গল্পের কণ্ঠ", Desc: "ধীরে ধীরে গল্প বলার কণ্ঠ — দাদির গল্পের মতো", Kind: "tts", Pitch: 50, Speed: 120},
+	{ID: "tts-sweet", Name: "মিষ্টি নারী কণ্ঠ", Desc: "হালকা মিষ্টি মেয়েলি কণ্ঠ — বিজ্ঞাপন/প্রোমোর জন্য", Kind: "tts", Pitch: 88, Speed: 168},
+	{ID: "tts-deep", Name: "গম্ভীর পুরুষ কণ্ঠ", Desc: "গভীর গম্ভীর পুরুষ কণ্ঠ — ডকুমেন্টারি/ঘোষণার মতো", Kind: "tts", Pitch: 8, Speed: 130},
+	{ID: "tts-anchor", Name: "ঘোষক কণ্ঠ", Desc: "পরিষ্কার ঘোষকের কণ্ঠ — প্রেজেন্টার/এক্সপ্লেইনার", Kind: "tts", Pitch: 40, Speed: 152},
+	{ID: "tts-child", Name: "শিশু কণ্ঠ", Desc: "উঁচু স্বরে ছোটদের কণ্ঠ — শিশু চরিত্রের জন্য", Kind: "tts", Pitch: 95, Speed: 175},
+	{ID: "tts-old", Name: "বৃদ্ধ/দাদু কণ্ঠ", Desc: "ধীর ভারী বয়স্ক কণ্ঠ — দাদু/বৃদ্ধ চরিত্রের জন্য", Kind: "tts", Pitch: 12, Speed: 100},
 	{ID: "upload", Name: "ভয়েস আপলোড করুন", Desc: "নিজের ভয়েস/অডিও দিন — ভিডিওর সিন সেই ভয়েসের গতিতে চলবে", Kind: "upload"},
+}
+
+// isStoryVoiceID reports whether id is a known built-in TTS voice
+// (used to validate a per-line voice cast).
+func isStoryVoiceID(id string) bool {
+	for _, v := range storyVoices {
+		if v.ID == id && v.Kind == "tts" {
+			return true
+		}
+	}
+	return false
 }
 
 func storyVoiceByID(id string) StoryVoice {
@@ -259,10 +287,13 @@ func wavDuration(path string) (float64, error) {
 }
 
 // probeAudioDuration returns seconds of an audio file via ffprobe
-// (falling back to parsing ffmpeg -i output).
+// (falling back to parsing ffmpeg -i output). Bounded: previously
+// both probes ran with no timeout and could block a job forever.
 func probeAudioDuration(path string) (float64, error) {
+	pctx, pcancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer pcancel()
 	if p, err := exec.LookPath("ffprobe"); err == nil {
-		out, err := exec.Command(p, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path).Output()
+		out, err := exec.CommandContext(pctx, p, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path).Output()
 		if err == nil {
 			if d, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64); err == nil && d > 0 {
 				return d, nil
@@ -270,7 +301,7 @@ func probeAudioDuration(path string) (float64, error) {
 		}
 	}
 	if ffmpegPath != "" {
-		out, _ := exec.Command(ffmpegPath, "-i", path).CombinedOutput()
+		out, _ := exec.CommandContext(pctx, ffmpegPath, "-i", path).CombinedOutput()
 		if m := regexp.MustCompile(`Duration: (\d+):(\d+):([\d.]+)`).FindSubmatch(out); m != nil {
 			h, _ := strconv.ParseFloat(string(m[1]), 64)
 			mi, _ := strconv.ParseFloat(string(m[2]), 64)
@@ -489,12 +520,22 @@ func alignScenesToVoice(ctx context.Context, scenes []StoryScene, voicePath, tmp
 
 // alignScenesToTTS synthesizes each scene with a TTS voice and stretches
 // the scene so the spoken line fits (scene never cuts the voice off).
+// alignScenesToTTS synthesizes each scene's spoken line. The voice is
+// cast PER LINE: a scene's own Voice wins, otherwise the video's
+// default voice is used — so the same character always speaks in the
+// same voice through the whole video (no voice drift between scenes).
 func alignScenesToTTS(ctx context.Context, voice StoryVoice, scenes []StoryScene, tmpDir string) ([]alignedScene, error) {
 	_ = os.MkdirAll(tmpDir, 0o755)
 	var out []alignedScene
 	for i, sc := range scenes {
+		v := voice
+		if sc.Voice != "" {
+			if sv := storyVoiceByID(sc.Voice); sv.Kind == "tts" {
+				v = sv
+			}
+		}
 		wav := filepath.Join(tmpDir, fmt.Sprintf("tts-%02d.wav", i))
-		vd, err := synthVoice(ctx, voice, sc.voiceText(), wav)
+		vd, err := synthVoice(ctx, v, sc.voiceText(), wav)
 		if err != nil {
 			return nil, err
 		}
@@ -560,6 +601,9 @@ func validateScenes(scenes []StoryScene) ([]StoryScene, error) {
 			if propByID(p) == nil {
 				return nil, fmt.Errorf("সিন %d-এ প্রপটি চেনা যায়নি: %s", i+1, p)
 			}
+		}
+		if s.Voice != "" && !isStoryVoiceID(s.Voice) {
+			return nil, fmt.Errorf("সিন %d-এ কণ্ঠটি চেনা যায়নি: %s", i+1, s.Voice)
 		}
 		out = append(out, s)
 	}
@@ -1655,6 +1699,11 @@ func renderStoryVideo(ctx context.Context, job *Job, aligned []alignedScene, tmp
 	if job.Eco {
 		workers = 1
 	}
+	// Phones are weak: cap parallel renders on ≤4 CPUs so the app
+	// stays responsive (same reason as the analysis cap).
+	if runtime.NumCPU() <= 4 && workers > 2 {
+		workers = 2
+	}
 	sem := make(chan struct{}, workers)
 	errs := make([]error, len(aligned))
 	done := 0
@@ -1682,6 +1731,12 @@ func renderStoryVideo(ctx context.Context, job *Job, aligned []alignedScene, tmp
 			return Output{}, fmt.Errorf("সিন %d রেন্ডার ব্যর্থ: %w", i+1, e)
 		}
 	}
+	return joinStorySegments(ctx, aligned, tmpDir, outDir, "story-video", fmt.Sprintf("গল্প ভিডিও (%dটি সিন)", len(aligned)), onProgress)
+}
+
+// joinStorySegments concatenates rendered scene segments into the
+// final video (shared by the 2D-animation and motion-graphics modes).
+func joinStorySegments(ctx context.Context, aligned []alignedScene, tmpDir, outDir, base, label string, onProgress func(float64)) (Output, error) {
 	var listLines []string
 	totalDur := 0.0
 	for i, asc := range aligned {
@@ -1692,8 +1747,8 @@ func renderStoryVideo(ctx context.Context, job *Job, aligned []alignedScene, tmp
 	}
 	listFile := filepath.Join(tmpDir, "concat.txt")
 	_ = os.WriteFile(listFile, []byte(strings.Join(listLines, "\n")), 0o644)
-	outPath := filepath.Join(outDir, "story-video.mp4")
-	thumbPath := filepath.Join(outDir, "story-video.jpg")
+	outPath := filepath.Join(outDir, base+".mp4")
+	thumbPath := filepath.Join(outDir, base+".jpg")
 	joined := false
 	if _, err := runFFmpegProgress(ctx, totalDur, []string{"-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", "-movflags", "+faststart", outPath}, func(p float64) {
 		if onProgress != nil {
@@ -1713,7 +1768,7 @@ func renderStoryVideo(ctx context.Context, job *Job, aligned []alignedScene, tmp
 	makeThumbAt(outPath, thumbPath, totalDur*0.3)
 	return Output{
 		File: outPath, Thumb: thumbPath, Start: 0, End: totalDur, Score: 1,
-		Label: fmt.Sprintf("গল্প ভিডিও (%dটি সিন)", len(aligned)),
+		Label: label,
 	}, nil
 }
 
@@ -1727,18 +1782,27 @@ func processStoryVideoJob(ctx context.Context, job Job, jobDir string, fail func
 		fail(err.Error())
 		return
 	}
-	// auto-fill missing char/bg/props from text (alternate default chars)
-	fallback := "purush"
-	for i := range scenes {
-		if i%2 == 1 {
-			fallback = "nari"
-		} else {
-			fallback = "purush"
+	// Motion graphics needs no cartoon characters/backgrounds — skip
+	// the 2D auto-fill for it (its frames are text + shapes).
+	isMotion := job.StoryStyle == "motion"
+	if !isMotion {
+		// auto-fill missing char/bg/props from text (alternate default chars)
+		fallback := "purush"
+		for i := range scenes {
+			if i%2 == 1 {
+				fallback = "nari"
+			} else {
+				fallback = "purush"
+			}
+			scenes[i] = autoFillScene(scenes[i], fallback)
 		}
-		scenes[i] = autoFillScene(scenes[i], fallback)
 	}
 	if job.Title == "" {
-		job.Title = "গল্প ভিডিও"
+		if isMotion {
+			job.Title = "মোশন গ্রাফিক্স ভিডিও"
+		} else {
+			job.Title = "গল্প ভিডিও"
+		}
 	}
 	// output dir (same rules as normal jobs)
 	storeMu.Lock()
@@ -1795,10 +1859,23 @@ func processStoryVideoJob(ctx context.Context, job Job, jobDir string, fail func
 	for _, a := range aligned {
 		totalDur += a.Dur
 	}
-	setJobProgress(job.ID, "rendering", fmt.Sprintf("গল্প ভিডিও বানানো হচ্ছে (%dটি সিন)…", len(aligned)), 15)
-	out, err := renderStoryVideo(ctx, &job, aligned, tmpDir, outDir, func(p float64) {
-		setJobProgress(job.ID, "rendering", "গল্প ভিডিও রেন্ডার হচ্ছে…", 15+p*0.83)
-	})
+	kindLabel := "গল্প ভিডিও"
+	if isMotion {
+		kindLabel = "মোশন গ্রাফিক্স ভিডিও"
+	}
+	setJobProgress(job.ID, "rendering", fmt.Sprintf("%s বানানো হচ্ছে (%dটি সিন)…", kindLabel, len(aligned)), 15)
+	var out Output
+	var rerr error
+	if isMotion {
+		out, rerr = renderMotionVideo(ctx, &job, aligned, tmpDir, outDir, func(p float64) {
+			setJobProgress(job.ID, "rendering", "মোশন গ্রাফিক্স রেন্ডার হচ্ছে…", 15+p*0.83)
+		})
+	} else {
+		out, rerr = renderStoryVideo(ctx, &job, aligned, tmpDir, outDir, func(p float64) {
+			setJobProgress(job.ID, "rendering", "গল্প ভিডিও রেন্ডার হচ্ছে…", 15+p*0.83)
+		})
+	}
+	err = rerr
 	if err != nil {
 		if cancelled() {
 			return
@@ -1818,7 +1895,7 @@ func processStoryVideoJob(ctx context.Context, job Job, jobDir string, fail func
 		j.Progress = 100
 		j.Duration = totalDur
 		j.FinishedAt = time.Now().Format("2006-01-02 15:04")
-		notifyLocked(j.UserID, "done", fmt.Sprintf("গল্প ভিডিও তৈরি! %s (%dটি সিন)", job.Title, len(aligned)))
+		notifyLocked(j.UserID, "done", fmt.Sprintf("%s তৈরি! %s (%dটি সিন)", kindLabel, job.Title, len(aligned)))
 		saveStoreLocked()
 	}
 	storeMu.Unlock()
@@ -1875,12 +1952,13 @@ func handleStoryMeta(w http.ResponseWriter, r *http.Request) {
 	templates := storyTemplates()
 	templates = append(templates, sampleStoryDadirKol())
 	writeJSON(w, 200, map[string]any{
-		"characters":  storyCharacters,
-		"backgrounds": storyBackgrounds,
-		"props":       storyProps,
-		"voices":      storyVoices,
-		"templates":   templates,
-		"voiceEngine": map[string]any{"available": eng != "", "hint": hint},
+		"characters":      storyCharacters,
+		"backgrounds":     storyBackgrounds,
+		"props":           storyProps,
+		"voices":          storyVoices,
+		"templates":       templates,
+		"motionTemplates": motionTemplates,
+		"voiceEngine":     map[string]any{"available": eng != "", "hint": hint},
 	})
 }
 
@@ -1970,8 +2048,10 @@ func handleStoryPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Scenes []StoryScene `json:"scenes"`
-		Aspect string       `json:"aspect"`
+		Scenes         []StoryScene `json:"scenes"`
+		Aspect         string       `json:"aspect"`
+		Style          string       `json:"style"`          // 2d | motion
+		MotionTemplate string       `json:"motionTemplate"` // motion only
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, "ভুল তথ্য")
@@ -1994,8 +2074,13 @@ func handleStoryPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	var frames []frame
 	for i, sc := range scenes {
-		sc = autoFillScene(sc, map[bool]string{true: "nari", false: "purush"}[i%2 == 1])
-		img := composeStoryFrame(sc, W, H, true, tmpDir)
+		var img *image.RGBA
+		if req.Style == "motion" {
+			img = composeMotionFrame(motionTemplateByID(req.MotionTemplate), sc, W, H)
+		} else {
+			sc = autoFillScene(sc, map[bool]string{true: "nari", false: "purush"}[i%2 == 1])
+			img = composeStoryFrame(sc, W, H, true, tmpDir)
+		}
 		b64 := base64.StdEncoding.EncodeToString(pngBytes(img))
 		frames = append(frames, frame{Idx: i, Dur: sc.Dur, Img: "data:image/png;base64," + b64})
 	}
@@ -2169,13 +2254,29 @@ func handleStoryRender(w http.ResponseWriter, r *http.Request) {
 		quality = lim.MaxQuality
 	}
 	title := fields["title"]
-	if title == "" {
+	// style: "2d" (cartoon animation, default) or "motion" (motion
+	// graphics). Two separate options — never merged.
+	style := fields["style"]
+	if style != "motion" {
+		style = "2d"
+	}
+	motionTpl := fields["motionTemplate"]
+	if motionTemplateByID(motionTpl).ID != motionTpl {
+		motionTpl = "product"
+	}
+	if style == "motion" {
+		title = "মোশন গ্রাফিক্স ভিডিও"
+		if fields["title"] != "" {
+			title = fields["title"]
+		}
+	} else if title == "" {
 		title = "গল্প ভিডিও"
 	}
 	job := Job{
 		ID: jobID, UserID: u.ID, SourceType: "story", Source: "", Title: title,
 		Mode: "storyvideo", Aspect: aspect, Quality: quality,
 		StoryScenes: scenes, StoryVoice: voiceMode, StoryVoiceExt: voiceExt,
+		StoryStyle: style, MotionTemplate: motionTpl,
 		Subtitles: true, Status: "queued", Stage: "সারিতে আছে…",
 		CreatedAt: time.Now().Format("2006-01-02 15:04"),
 	}

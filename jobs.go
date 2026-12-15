@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -736,7 +737,13 @@ func workerLoop() {
 }
 
 func processJob(job Job) {
-	ctx, cancel := context.WithCancel(context.Background())
+	// A job must never hang forever: 90 minutes is far beyond any
+	// legitimate phone job (a 3-hour movie summary renders in well
+	// under an hour); on deadline the job fails fast with a clear
+	// Bengali reason instead of sitting on one stage forever.
+	// (Previously the context never expired, so one stalled network
+	// read or hung ffmpeg left the job — and the UI — stuck.)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
 	cancelMu.Lock()
 	cancels[job.ID] = cancel
 	cancelMu.Unlock()
@@ -745,6 +752,16 @@ func processJob(job Job) {
 		delete(cancels, job.ID)
 		cancelMu.Unlock()
 		cancel()
+		if ctx.Err() == context.DeadlineExceeded {
+			storeMu.Lock()
+			if j := findJob(job.ID); j != nil && j.Status != "done" && j.Status != "cancelled" && j.Status != "error" {
+				j.Status = "error"
+				j.Error = "সময় শেষ হয়েছে — ভিডিওটি প্রসেস করা যায়নি। ছোট ভিডিও দিয়ে আবার চেষ্টা করুন।"
+				j.Stage = "সমস্যা হয়েছে"
+				saveStoreLocked()
+			}
+			storeMu.Unlock()
+		}
 	}()
 
 	jobDir := filepath.Join(jobsDir, strconv.Itoa(job.ID))
@@ -885,6 +902,13 @@ func processJob(job Job) {
 	anWorkers := 8
 	if job.Eco {
 		anWorkers = 3
+	}
+	// Phones are weak: 8–12 concurrent ffmpeg processes thrash a
+	// 4GB phone (OOM risk, UI starvation). On ≤4 CPUs cap analysis
+	// to 2 workers — slower per job, but the app stays alive and
+	// responsive. Desktops keep the full pool.
+	if runtime.NumCPU() <= 4 && anWorkers > 2 {
+		anWorkers = 2
 	}
 	setStreamed := func(v bool) {
 		storeMu.Lock()
@@ -1051,6 +1075,12 @@ func processJob(job Job) {
 	if len(segments) == 0 {
 		fail("হাইলাইট খুঁজে পাওয়া যায়নি — আরেকটি ভিডিও দিয়ে চেষ্টা করুন")
 		return
+	}
+	// Log the picked segments with their source times: the story
+	// summary must be whole scenes, so the boundaries are the proof —
+	// each segment must start/end on a scene cut or a quiet-run end.
+	for i, sg := range segments {
+		log.Printf("job %d: segment %d [%.1f-%.1f] (%.1fs) score=%.2f", job.ID, i+1, sg.Start, sg.End, sg.End-sg.Start, sg.Score)
 	}
 	// audio-first analysis: verify segment boundaries against real scene
 	// cuts fetched only around the boundaries (tiny transfer)
@@ -1429,7 +1459,11 @@ func downloadSource(ctx context.Context, job *Job, src string) error {
 		default:
 		}
 		errText := errBuf.String()
-		if isNetworkError(errText) && attempt < 120 {
+		// Cap retries: previously 120 attempts × 30s sleeps could keep
+		// a job "downloading" for up to an hour on a dead network.
+		// 6 attempts (~3 min) is enough for a transient outage; after
+		// that the job fails fast with a clear Bengali reason.
+		if isNetworkError(errText) && attempt < 6 {
 			setJobProgress(job.ID, "downloading", "ইন্টারনেট নেই/ধীর — সংযোগ ফিরলেই অটো রিজিউম হবে…", 5)
 			select {
 			case <-ctx.Done():
@@ -1477,7 +1511,9 @@ func recordLive(ctx context.Context, job *Job, src string) error {
 // ---------- analysis ----------
 
 func probeVideo(path string) (float64, bool) {
-	cmd := exec.Command(ffmpegPath, "-i", path)
+	pctx, pcancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer pcancel()
+	cmd := exec.CommandContext(pctx, ffmpegPath, "-i", path)
 	hideWindow(cmd)
 	out, _ := cmd.CombinedOutput()
 	s := string(out)
@@ -1781,6 +1817,18 @@ func refineSegment(seg segment, db, scenes []float64, dur float64) segment {
 			break
 		}
 	}
+	// Never extend past the next scene cut: the scene ended there, and
+	// the silence after it belongs to the NEXT scene's opening, not to
+	// this segment. Without this, a segment could swallow the start of
+	// the following scene.
+	if found {
+		for _, c := range scenes {
+			if c > end && c < bestEnd {
+				bestEnd = c
+				break
+			}
+		}
+	}
 	if !found {
 		for _, c := range scenes {
 			if c >= end-2 && c <= end+4 {
@@ -1864,13 +1912,174 @@ func pickReelSegments(db, speech []float64, scenes []float64, dur float64, reelL
 	return picked
 }
 
+// ---------- whole-scene units (story summary must never cut mid-scene) ----------
+//
+// A natok/movie scene is a continuous stretch of dialogue/action that
+// ends at a NATURAL boundary: a shot/scene change (ffmpeg scene cut) or
+// the pause after a finished line (a run of quiet seconds). The old
+// story picker sliced fixed-length windows on a 5-second grid and only
+// nudged the ends a few seconds, so a summary routinely jumped to the
+// next scene before the current one finished — mid-sentence, mid-action.
+// The fix builds the summary from WHOLE scene units: every output
+// segment starts and ends exactly on a unit boundary, so each scene
+// plays to its natural end before the next one begins. Units are never
+// clipped, truncated or extended past a boundary to fit a target length.
+
+type sceneUnit struct {
+	Start, End float64
+	Score      float64
+}
+
+// silenceEnds returns the boundary time of every quiet run of at least
+// minQuiet seconds (broadband energy below -48 dB): 0.4s into the run,
+// the same convention refineSegment uses — the dialogue has stopped,
+// the next line has not started yet.
+func silenceEnds(db []float64, minQuiet float64) []float64 {
+	var out []float64
+	run := 0
+	for i := 0; i < len(db); i++ {
+		if db[i] < -48 {
+			run++
+			continue
+		}
+		if run > 0 && float64(run) >= minQuiet {
+			out = append(out, float64(i-run)+0.4)
+		}
+		run = 0
+	}
+	if run > 0 && float64(run) >= minQuiet {
+		out = append(out, float64(len(db)-run)+0.4)
+	}
+	return out
+}
+
+// buildSceneUnits splits the timeline into complete scene units whose
+// boundaries are scene cuts or the ends of quiet runs. Units shorter
+// than 8s are merged into the following unit (they are lead-ins, not
+// scenes of their own). Each unit is scored by its dialogue content
+// (windowScore over the unit's exact span) so the best whole scenes win.
+func buildSceneUnits(db, speech []float64, scenes []float64, dur float64, blocked []timeRange) []sceneUnit {
+	if dur <= 0 || len(db) == 0 {
+		return nil
+	}
+	norm := energyNorm(db)
+	speechNorm := energyNormP(speech, 0.75)
+	// candidate boundaries: scene cuts (preferred) + quiet-run ends
+	type cand struct {
+		t     float64
+		isCut bool
+	}
+	var cands []cand
+	for _, c := range scenes {
+		if c > 0 && c < dur {
+			cands = append(cands, cand{c, true})
+		}
+	}
+	for _, s := range silenceEnds(db, 1.5) {
+		if s > 0 && s < dur {
+			cands = append(cands, cand{s, false})
+		}
+	}
+	sort.Slice(cands, func(i, j int) bool { return cands[i].t < cands[j].t })
+	// merge boundaries closer than 6s apart, preferring scene cuts
+	var bounds []float64
+	for _, c := range cands {
+		if len(bounds) == 0 {
+			bounds = append(bounds, c.t)
+			continue
+		}
+		last := bounds[len(bounds)-1]
+		if c.t-last < 6 {
+			// too close: keep the scene cut if this one is and the
+			// kept one is not; otherwise drop this candidate
+			if c.isCut {
+				// is the kept boundary a cut? cuts are the only ones
+				// we would replace — approximate by replacing when
+				// the kept boundary is not in the scenes list
+				keptIsCut := false
+				for _, s := range scenes {
+					if math.Abs(s-last) < 0.01 {
+						keptIsCut = true
+						break
+					}
+				}
+				if !keptIsCut {
+					bounds[len(bounds)-1] = c.t
+				}
+			}
+			continue
+		}
+		bounds = append(bounds, c.t)
+	}
+	bounds = append([]float64{0}, bounds...)
+	bounds = append(bounds, dur)
+	// raw units
+	var units []sceneUnit
+	for i := 0; i+1 < len(bounds); i++ {
+		s, e := bounds[i], bounds[i+1]
+		if e-s < 1 {
+			continue
+		}
+		units = append(units, sceneUnit{Start: s, End: e})
+	}
+	// merge units shorter than 8s into their neighbour: a 3-second
+	// fragment is not a scene, it is the lead-in to the next one.
+	// (Fold into the previous unit; a short FIRST unit folds into the
+	// unit after it.)
+	var final []sceneUnit
+	for _, u := range units {
+		if u.End-u.Start < 8 && len(final) > 0 {
+			final[len(final)-1].End = u.End
+			continue
+		}
+		final = append(final, u)
+	}
+	if len(final) > 1 && final[0].End-final[0].Start < 8 {
+		final[1].Start = final[0].Start
+		final = final[1:]
+	}
+	for i := range final {
+		u := &final[i]
+		// Score with blocked=nil on purpose: windowScore zeroes any
+		// window overlapping a blocked range by >15%, and a unit that
+		// merely STARTS in the silence before its dialogue (e.g. the
+		// first dialogue unit after a speech-free intro edge) would be
+		// zeroed even though most of it is dialogue. Intro/credits
+		// exclusion happens at selection time instead: a unit mostly
+		// inside a blocked range (overlap > 0.6) is never picked.
+		u.Score = windowScore(db, speech, scenes, u.Start, u.End-u.Start, norm, speechNorm, nil)
+	}
+	return final
+}
+
+// nextNaturalBoundary returns the first natural boundary (scene cut,
+// else quiet-run end) strictly after t, or -1 if none within 60s.
+// Used when de-overlapping segments so a start is never truncated to
+// an arbitrary mid-scene time.
+func nextNaturalBoundary(db []float64, scenes []float64, t, dur float64) float64 {
+	for _, c := range scenes {
+		if c > t+0.5 && c < dur {
+			return c
+		}
+	}
+	for _, s := range silenceEnds(db, 1.5) {
+		if s > t+0.5 && s < dur && s-t <= 60 {
+			return s
+		}
+	}
+	return -1
+}
+
 // pickStorySegments takes the best dialogue scene from each chapter of the
 // timeline so the main story points stay in order. Real chapters (from the
 // platform) are used when available; otherwise the timeline is split into
 // equal chapters. Works for 3-hour movies with 30–45 minute summaries.
+//
+// Whole-scene rule: segments are WHOLE scene units (see buildSceneUnits).
+// A unit is never clipped to fit a chapter share — if it does not fit,
+// a smaller unit from the same chapter is taken instead, so every scene
+// in the summary plays to its natural end before the next one begins.
 func pickStorySegments(db, speech []float64, scenes []float64, dur float64, storyMins int, chapters []chapterRange, blocked []timeRange) []segment {
-	norm := energyNorm(db)
-	speechNorm := energyNormP(speech, 0.75)
 	target := float64(storyMins * 60)
 	if target >= dur {
 		return []segment{{Start: 0, End: dur, Score: 1}}
@@ -1888,6 +2097,397 @@ func pickStorySegments(db, speech []float64, scenes []float64, dur float64, stor
 	}
 	if validChapters >= 4 && covered >= dur*0.8 {
 		// proportional share per chapter, min 15s, scaled to target
+		var shares []float64
+		sum := 0.0
+		for _, ch := range chapters {
+			if ch.End <= ch.Start || ch.Start < 0 || ch.End > dur+2 {
+				continue
+			}
+			share := target * (ch.End - ch.Start) / dur
+			if share < 15 {
+				share = 15
+			}
+			if share > ch.End-ch.Start {
+				share = ch.End - ch.Start
+			}
+			shares = append(shares, share)
+			sum += share
+		}
+		scale := 1.0
+		if sum > 0 {
+			scale = target / sum
+		}
+		k := 0
+		for _, ch := range chapters {
+			if ch.End <= ch.Start || ch.Start < 0 || ch.End > dur+2 {
+				continue
+			}
+			segLen := shares[k] * scale
+			k++
+			if segLen > ch.End-ch.Start {
+				segLen = ch.End - ch.Start
+			}
+			if segLen < 10 {
+				continue
+			}
+			parts = append(parts, part{ch.Start, ch.End, segLen})
+		}
+	}
+	if len(parts) == 0 {
+		n := int(math.Round(target / 60))
+		if n < 4 {
+			n = 4
+		}
+		if n > 60 {
+			n = 60
+		}
+		segLen := target / float64(n)
+		partDur := dur / float64(n)
+		for i := 0; i < n; i++ {
+			parts = append(parts, part{float64(i) * partDur, float64(i+1) * partDur, segLen})
+		}
+	}
+	// Whole-scene selection: build complete scene units once, then take
+	// the best whole units from each part. If too few natural boundaries
+	// exist (no scene cuts and no quiet runs — e.g. continuous music),
+	// fall back to the old fixed-window picker.
+	units := buildSceneUnits(db, speech, scenes, dur, blocked)
+	if len(units) < 3 {
+		return pickStorySegmentsFixed(db, speech, scenes, dur, storyMins, chapters, blocked)
+	}
+	globalBest := 0.0
+	for _, u := range units {
+		if u.Score > globalBest {
+			globalBest = u.Score
+		}
+	}
+	// a unit far weaker than the best dialogue unit is not a scene worth
+	// keeping (silence, music, intro) — it must never be picked just
+	// because it fits a share
+	weakFloor := 0.12 * globalBest
+	// assign each unit to the part containing its midpoint
+	partUnits := make([][]sceneUnit, len(parts))
+	for _, u := range units {
+		mid := (u.Start + u.End) / 2
+		for i, p := range parts {
+			if mid >= p.start && (mid < p.end || i == len(parts)-1) {
+				partUnits[i] = append(partUnits[i], u)
+				break
+			}
+		}
+	}
+	// Per part, take the best CONTIGUOUS run(s) of whole units whose
+	// total fits the part's share. A run is a continuous stretch of the
+	// story — so the summary plays one scene through to its natural end
+	// before moving to the next, instead of jumping between isolated
+	// slices. A part whose units are all too big for its share stays
+	// empty here and is handled by the starved-part pass below (one
+	// whole scene beats no scene).
+	type partPick struct {
+		p     part
+		units []sceneUnit
+		score float64 // best unit score in the part
+	}
+	var picks []partPick
+	for i, p := range parts {
+		us := partUnits[i] // already in Start order
+		best := 0.0
+		for _, u := range us {
+			if u.Score > best {
+				best = u.Score
+			}
+		}
+		var chosen []sceneUnit
+		filled := 0.0
+		taken := map[int]bool{}
+		for filled < p.segLen {
+			remaining := p.segLen*1.25 - filled
+			// best contiguous run of untaken units within the budget
+			bestRunStart, bestRunEnd, bestRunScore, bestRunLen := -1, -1, -1.0, 0.0
+			for a := 0; a < len(us); a++ {
+				if taken[a] {
+					continue
+				}
+				tot, wsum := 0.0, 0.0
+				hasGood := false
+				for b := a; b < len(us); b++ {
+					if taken[b] {
+						break
+					}
+					l := us[b].End - us[b].Start
+					if tot+l > remaining {
+						break
+					}
+					tot += l
+					wsum += us[b].Score * l
+					if us[b].Score >= weakFloor && overlapFrac(blocked, us[b].Start, us[b].End) <= 0.6 {
+						hasGood = true
+					}
+					if hasGood {
+						sc := wsum / tot
+						if sc > bestRunScore {
+							bestRunStart, bestRunEnd, bestRunScore, bestRunLen = a, b, sc, tot
+						}
+					}
+				}
+			}
+			if bestRunStart < 0 {
+				break
+			}
+			for k := bestRunStart; k <= bestRunEnd; k++ {
+				taken[k] = true
+				chosen = append(chosen, us[k])
+			}
+			filled += bestRunLen
+		}
+		picks = append(picks, partPick{p, chosen, best})
+	}
+	total := func(ps []partPick) float64 {
+		t := 0.0
+		for _, pk := range ps {
+			for _, u := range pk.units {
+				t += u.End - u.Start
+			}
+		}
+		return t
+	}
+	// Starved parts (every unit too big for the share): take the part's
+	// single best unit whole, if the running total stays within 1.3x of
+	// the target. Parts are visited in SPREAD order — each new pick is
+	// taken from the starved part farthest from the scenes already
+	// picked — so the summary samples the beginning, middle and end of
+	// the story instead of spending the whole budget on the opening.
+	// (Filling in timeline order used to exhaust the budget on the
+	// first parts and drop the story's second half entirely.)
+	pickedMids := []float64{}
+	for _, pk := range picks {
+		for _, u := range pk.units {
+			pickedMids = append(pickedMids, (u.Start+u.End)/2)
+		}
+	}
+	var starved []int
+	for i := range picks {
+		if len(picks[i].units) == 0 && len(partUnits[i]) > 0 {
+			starved = append(starved, i)
+		}
+	}
+	for len(starved) > 0 {
+		// farthest starved part from anything picked so far
+		bestIdx, bestDist := -1, -1.0
+		for _, i := range starved {
+			us := partUnits[i]
+			mid := 0.0
+			for _, u := range us {
+				mid = (u.Start + u.End) / 2
+				break
+			}
+			// distance to the nearest picked scene (or +inf if none)
+			d := math.Inf(1)
+			if len(pickedMids) == 0 {
+				// nothing picked yet: the story's opening comes first
+				d = -float64(i)
+			} else {
+				for _, pm := range pickedMids {
+					if dd := math.Abs(mid - pm); dd < d {
+						d = dd
+					}
+				}
+			}
+			if d > bestDist {
+				bestDist, bestIdx = d, i
+			}
+		}
+		if bestIdx < 0 {
+			break
+		}
+		us := partUnits[bestIdx]
+		sorted := append([]sceneUnit(nil), us...)
+		sort.Slice(sorted, func(a, b int) bool { return sorted[a].Score > sorted[b].Score })
+		took := false
+		for _, u := range sorted {
+			if u.Score < weakFloor {
+				continue
+			}
+			if overlapFrac(blocked, u.Start, u.End) > 0.6 {
+				continue
+			}
+			if total(picks)+u.End-u.Start <= target*1.3 {
+				picks[bestIdx].units = []sceneUnit{u}
+				pickedMids = append(pickedMids, (u.Start+u.End)/2)
+				took = true
+				break
+			}
+			// too big for the remaining budget — try a smaller unit
+		}
+		_ = took
+		// remove bestIdx from starved
+		for k, v := range starved {
+			if v == bestIdx {
+				starved = append(starved[:k], starved[k+1:]...)
+				break
+			}
+		}
+	}
+	// skip parts that are intro/credits/ads: mostly blocked, or far
+	// weaker than the best dialogue part. Always keep at least 3 parts.
+	keep := make([]bool, len(picks))
+	kept := 0
+	for i, pk := range picks {
+		blockedPart := overlapFrac(blocked, pk.p.start, pk.p.end) > 0.6
+		weakPart := globalBest > 0 && pk.score < weakFloor
+		if !blockedPart && !weakPart && len(pk.units) > 0 {
+			keep[i] = true
+			kept++
+		}
+	}
+	if kept < 3 {
+		order := make([]int, len(picks))
+		for i := range order {
+			order[i] = i
+		}
+		sort.Slice(order, func(a, b int) bool { return picks[order[a]].score > picks[order[b]].score })
+		for _, idx := range order {
+			if kept >= 3 {
+				break
+			}
+			if !keep[idx] && len(picks[idx].units) > 0 {
+				keep[idx] = true
+				kept++
+			}
+		}
+	}
+	var segs []segment
+	for i, pk := range picks {
+		if !keep[i] {
+			continue
+		}
+		for _, u := range pk.units {
+			// WHOLE unit — boundaries are exactly the unit's natural
+			// boundaries. No snap, no refine, no truncation.
+			seg := segment{Start: u.Start, End: u.End, Score: u.Score}
+			seg.ThumbAt = speechPeakAt(speech, seg.Start, seg.End)
+			segs = append(segs, seg)
+		}
+	}
+	sort.Slice(segs, func(i, j int) bool { return segs[i].Start < segs[j].Start })
+	// Merge adjacent picked units into one continuous segment: a run
+	// of neighbouring units is one unbroken stretch of the story.
+	var merged []segment
+	for _, sg := range segs {
+		if n := len(merged); n > 0 && math.Abs(sg.Start-merged[n-1].End) < 0.01 {
+			merged[n-1].End = sg.End
+			if sg.Score > merged[n-1].Score {
+				merged[n-1].Score = sg.Score
+			}
+			continue
+		}
+		merged = append(merged, sg)
+	}
+	segs = merged
+	// global trim: if whole scenes overshot the target by more than
+	// 30%, drop the lowest-scoring whole segments (never clip one).
+	for len(segs) > 3 {
+		tot := 0.0
+		for _, sg := range segs {
+			tot += sg.End - sg.Start
+		}
+		if tot <= target*1.3 {
+			break
+		}
+		worst := 0
+		for i := range segs {
+			if segs[i].Score < segs[worst].Score {
+				worst = i
+			}
+		}
+		segs = append(segs[:worst], segs[worst+1:]...)
+	}
+	// top-up: if the summary is far short of the target, add the best
+	// remaining whole units (any part) until ~target is reached,
+	// preferring units that extend an existing segment contiguously.
+	if len(segs) > 0 {
+		tot := 0.0
+		for _, sg := range segs {
+			tot += sg.End - sg.Start
+		}
+		if tot < target*0.6 {
+			taken := map[float64]bool{}
+			for _, sg := range segs {
+				taken[sg.Start] = true
+			}
+			rest := append([]sceneUnit(nil), units...)
+			sort.Slice(rest, func(a, b int) bool { return rest[a].Score > rest[b].Score })
+			for _, u := range rest {
+				if tot >= target*0.9 {
+					break
+				}
+				if taken[u.Start] || u.Score < weakFloor {
+					continue
+				}
+				if overlapFrac(blocked, u.Start, u.End) > 0.6 {
+					continue
+				}
+				if tot+u.End-u.Start > target*1.3 {
+					continue
+				}
+				// extend a neighbouring segment when adjacent, else add
+				placed := false
+				for k := range segs {
+					if math.Abs(segs[k].End-u.Start) < 0.01 {
+						segs[k].End = u.End
+						placed = true
+						break
+					}
+					if math.Abs(u.End-segs[k].Start) < 0.01 {
+						segs[k].Start = u.Start
+						placed = true
+						break
+					}
+				}
+				if !placed {
+					segs = append(segs, segment{Start: u.Start, End: u.End, Score: u.Score, ThumbAt: speechPeakAt(speech, u.Start, u.End)})
+				}
+				tot += u.End - u.Start
+			}
+			sort.Slice(segs, func(i, j int) bool { return segs[i].Start < segs[j].Start })
+		}
+	}
+	// units partition the timeline, so segments cannot overlap; the
+	// safety pass below only drops (never truncates) if they ever do.
+	var out []segment
+	for _, sg := range segs {
+		if len(out) > 0 && sg.Start < out[len(out)-1].End {
+			continue // overlapped — drop it rather than cutting mid-scene
+		}
+		if sg.End-sg.Start >= 8 {
+			out = append(out, sg)
+		}
+	}
+	return out
+}
+
+// pickStorySegmentsFixed is the old fixed-window story picker, kept only
+// as a fallback when the timeline has too few natural boundaries to
+// build whole scene units (e.g. continuous music with no scene cuts and
+// no quiet runs). It still snaps and refines boundaries where it can.
+func pickStorySegmentsFixed(db, speech []float64, scenes []float64, dur float64, storyMins int, chapters []chapterRange, blocked []timeRange) []segment {
+	norm := energyNorm(db)
+	speechNorm := energyNormP(speech, 0.75)
+	target := float64(storyMins * 60)
+	if target >= dur {
+		return []segment{{Start: 0, End: dur, Score: 1}}
+	}
+	type part struct{ start, end, segLen float64 }
+	var parts []part
+	validChapters := 0
+	covered := 0.0
+	for _, ch := range chapters {
+		if ch.End > ch.Start && ch.Start >= 0 && ch.End <= dur+2 {
+			validChapters++
+			covered += ch.End - ch.Start
+		}
+	}
+	if validChapters >= 4 && covered >= dur*0.8 {
 		var shares []float64
 		sum := 0.0
 		for _, ch := range chapters {
@@ -2009,12 +2609,17 @@ func pickStorySegments(db, speech []float64, scenes []float64, dur float64, stor
 		seg.ThumbAt = speechPeakAt(speech, seg.Start, seg.End)
 		segs = append(segs, seg)
 	}
-	// de-overlap neighbours after refinement
+	// de-overlap neighbours after refinement: move the later start to
+	// the next natural boundary instead of truncating mid-scene.
 	sort.Slice(segs, func(i, j int) bool { return segs[i].Start < segs[j].Start })
 	var out []segment
 	for _, sg := range segs {
 		if len(out) > 0 && sg.Start < out[len(out)-1].End {
-			sg.Start = out[len(out)-1].End
+			if nb := nextNaturalBoundary(db, scenes, out[len(out)-1].End, dur); nb > 0 && nb < sg.End {
+				sg.Start = nb
+			} else {
+				continue
+			}
 		}
 		if sg.End-sg.Start >= 8 {
 			out = append(out, sg)

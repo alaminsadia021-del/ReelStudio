@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestResolveStoryMins(t *testing.T) {
 	cases := []struct {
@@ -345,5 +348,189 @@ func TestPlanChunks(t *testing.T) {
 	}
 	if got := planChunks(30, 60); len(got) != 1 || got[0][1] != 30 {
 		t.Errorf("short video want 1 chunk of 30, got %v", got)
+	}
+}
+
+// TestBuildSceneUnits: units must tile the timeline contiguously and
+// every boundary must be a scene cut or a quiet-run end.
+func TestBuildSceneUnits(t *testing.T) {
+	dur := 600.0
+	db := make([]float64, int(dur)+2)
+	speech := make([]float64, int(dur)+2)
+	for i := range db {
+		db[i] = -20
+		speech[i] = -18
+	}
+	cuts := []float64{60, 120, 180, 240, 300, 360, 420, 480, 540}
+	// 3s silence right before each cut (end-of-scene pause)
+	for _, c := range cuts {
+		for i := int(c) - 3; i < int(c); i++ {
+			db[i] = -60
+			speech[i] = -70
+		}
+	}
+	units := buildSceneUnits(db, speech, cuts, dur, nil)
+	if len(units) < 5 {
+		t.Fatalf("want >=5 units, got %d: %+v", len(units), units)
+	}
+	if units[0].Start != 0 || units[len(units)-1].End != dur {
+		t.Fatalf("units must tile [0, dur], got first %+v last %+v", units[0], units[len(units)-1])
+	}
+	for i, u := range units {
+		if u.End-u.Start < 8 {
+			t.Errorf("unit %d too short: %+v", i, u)
+		}
+		if i > 0 && units[i].Start != units[i-1].End {
+			t.Errorf("gap/overlap between units %d and %d", i-1, i)
+		}
+		// every interior boundary is a cut or a quiet-run end
+		if i > 0 {
+			b := u.Start
+			isCut := false
+			for _, c := range cuts {
+				if math.Abs(c-b) < 0.6 {
+					isCut = true
+				}
+			}
+			if !isCut && !(b > 0 && int(b) < len(db) && db[int(b)] < -48) {
+				t.Errorf("unit boundary %.1f is neither a cut nor silence", b)
+			}
+		}
+	}
+}
+
+// natokTimeline builds a synthetic 30-minute natok: irregular scenes
+// (90-150s) with dialogue and a 5s pause at each scene end, plus one
+// mid-scene pause. Returns db/speech arrays and the scene cuts.
+func natokTimeline(t *testing.T) (db, speech []float64, cuts []float64, dur float64) {
+	t.Helper()
+	dur = 1800
+	db = make([]float64, int(dur)+2)
+	speech = make([]float64, int(dur)+2)
+	for i := range db {
+		db[i] = -60
+		speech[i] = -70
+	}
+	cuts = []float64{95, 210, 300, 430, 560, 700, 850, 1000, 1150, 1300, 1450, 1620}
+	bounds := append([]float64{0}, cuts...)
+	bounds = append(bounds, dur)
+	for i := 0; i+1 < len(bounds); i++ {
+		s, e := bounds[i], bounds[i+1]
+		for j := int(s) + 2; j < int(e)-5 && j < len(db); j++ {
+			db[j] = -20
+			speech[j] = -18
+		}
+	}
+	// mid-scene pause inside the 700-850 scene: dialogue stops 770-773
+	for j := 770; j < 773; j++ {
+		db[j] = -60
+		speech[j] = -70
+	}
+	return db, speech, cuts, dur
+}
+
+// TestPickStoryWholeScenes: the story summary must be built from WHOLE
+// scenes — every segment starts and ends on a natural boundary (scene
+// cut or silence), never mid-dialogue, and scenes play through before
+// the next one begins.
+func TestPickStoryWholeScenes(t *testing.T) {
+	db, speech, cuts, dur := natokTimeline(t)
+	segs := pickStorySegments(db, speech, cuts, dur, 5, nil, nil)
+	if len(segs) < 3 {
+		t.Fatalf("want >=3 segments, got %d: %+v", len(segs), segs)
+	}
+	total := 0.0
+	for i, s := range segs {
+		total += s.End - s.Start
+		if s.End-s.Start < 8 {
+			t.Errorf("segment %d too short: %+v", i, s)
+		}
+		if i > 0 {
+			if s.Start < segs[i-1].End {
+				t.Errorf("segments overlap: %+v then %+v", segs[i-1], s)
+			}
+			if s.Start <= segs[i-1].Start {
+				t.Errorf("segments out of order: %+v", segs)
+			}
+		}
+		// start must be 0, a scene cut, or inside silence (quiet-run end)
+		if s.Start != 0 {
+			isCut := false
+			for _, c := range cuts {
+				if math.Abs(c-s.Start) < 0.6 {
+					isCut = true
+				}
+			}
+			if !isCut && !(int(s.Start) < len(db) && db[int(s.Start)] < -48) {
+				t.Errorf("segment %d starts mid-dialogue at %.1f (db %.0f)", i, s.Start, db[int(s.Start)])
+			}
+		}
+		// end must be dur, a scene cut, or inside silence — never
+		// mid-sentence: the second before the end must be quiet or
+		// the end must be a cut
+		if s.End != dur {
+			isCut := false
+			for _, c := range cuts {
+				if math.Abs(c-s.End) < 0.6 {
+					isCut = true
+				}
+			}
+			if !isCut {
+				e := int(s.End)
+				if e >= len(db) || (db[e] >= -48 && e > 0 && db[e-1] >= -48) {
+					t.Errorf("segment %d ends mid-dialogue at %.1f", i, s.End)
+				}
+			}
+		}
+	}
+	if total < 150 || total > 390 {
+		t.Errorf("total story length %.0fs not ~5min (150-390s)", total)
+	}
+	// coverage: the summary must span the story, not just the opening
+	if segs[0].Start > 360 {
+		t.Errorf("summary starts too late: %.0f", segs[0].Start)
+	}
+	if segs[len(segs)-1].End < 900 {
+		t.Errorf("summary ends too early: %.0f — the story's second half is missing", segs[len(segs)-1].End)
+	}
+	t.Logf("whole-scene summary: %d segments, %.0fs total: %+v", len(segs), total, segs)
+}
+
+// TestRefineSegmentNeverCrossesSceneCut: a silence dip after a scene
+// cut must not pull the segment end past the cut.
+func TestRefineSegmentNeverCrossesSceneCut(t *testing.T) {
+	db := make([]float64, 122)
+	for i := range db {
+		db[i] = -20
+	}
+	for i := 55; i < 60; i++ {
+		db[i] = -60 // silence dip AFTER the scene cut at 52
+	}
+	seg := refineSegment(segment{Start: 35, End: 50}, db, []float64{52}, 120)
+	if seg.End > 52.5 {
+		t.Errorf("end crossed the scene cut at 52 (silence at 55): got %.1f", seg.End)
+	}
+	if seg.End < 50 {
+		t.Errorf("end moved backwards: got %.1f", seg.End)
+	}
+}
+
+// TestNextNaturalBoundary: first cut wins; silence end is the fallback.
+func TestNextNaturalBoundary(t *testing.T) {
+	db := make([]float64, 122)
+	for i := range db {
+		db[i] = -20
+	}
+	for i := 40; i < 44; i++ {
+		db[i] = -60
+	}
+	if got := nextNaturalBoundary(db, []float64{30, 90}, 20, 120); got != 30 {
+		t.Errorf("want first cut 30, got %.1f", got)
+	}
+	if got := nextNaturalBoundary(db, nil, 20, 120); math.Abs(got-40.4) > 0.6 {
+		t.Errorf("want silence end ~40.4, got %.1f", got)
+	}
+	if got := nextNaturalBoundary(db, nil, 110, 120); got != -1 {
+		t.Errorf("want -1 past the end, got %.1f", got)
 	}
 }

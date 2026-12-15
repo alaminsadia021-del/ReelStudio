@@ -582,7 +582,9 @@ func handleMakeThumbnail(w http.ResponseWriter, r *http.Request) {
 	thumbPath := filepath.Join(jobOutDir(&jobCopy), fmt.Sprintf("thumb-%d.jpg", idx))
 	_ = os.MkdirAll(filepath.Dir(thumbPath), 0o755)
 	framePath := filepath.Join(jobsDir, strconv.Itoa(id), "thumbframe.png")
-	cmd := exec.Command(ffmpegPath, "-y", "-ss", strconv.FormatFloat(at, 'f', 2, 64), "-i", src,
+	tctx, tcancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer tcancel()
+	cmd := exec.CommandContext(tctx, ffmpegPath, "-y", "-ss", strconv.FormatFloat(at, 'f', 2, 64), "-i", src,
 		"-frames:v", "1", "-vf", "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,eq=contrast=1.08:saturation=1.2", framePath)
 	hideWindow(cmd)
 	if err := cmd.Run(); err != nil {
@@ -667,7 +669,11 @@ func engineVersion(path string, args ...string) string {
 	if path == "" {
 		return ""
 	}
-	cmd := exec.Command(path, args...)
+	// Bounded: a hung engine binary used to block the /api/engine
+	// handler (and the UI that waits on it) forever.
+	ectx, ecancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer ecancel()
+	cmd := exec.CommandContext(ectx, path, args...)
 	hideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {

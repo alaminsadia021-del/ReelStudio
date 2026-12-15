@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -359,7 +360,11 @@ func probeStreamDuration(info *streamInfo) (float64, bool) {
 	ms := &mediaSource{videoURL: v, headers: info.Headers}
 	args := append(append([]string{}, ms.headerArgs()...), ms.reconnectArgs()...)
 	args = append(args, "-i", v)
-	cmd := exec.Command(ffmpegPath, args...)
+	// Bounded: previously no timeout — a stalled stream probe blocked
+	// the whole job forever.
+	pctx, pcancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer pcancel()
+	cmd := exec.CommandContext(pctx, ffmpegPath, args...)
 	hideWindow(cmd)
 	out, _ := cmd.CombinedOutput()
 	str := string(out)
@@ -745,6 +750,12 @@ func analyzeMedia(ctx context.Context, ms *mediaSource, dur float64, jobDir stri
 			workers = 12
 		}
 	}
+	// Phones are weak: the job already caps workers to 2 on ≤4 CPUs,
+	// but audio-only doubling would undo it — re-apply the cap here
+	// so a phone never runs more than 2 analysis ffmpeg processes.
+	if runtime.NumCPU() <= 4 && workers > 2 {
+		workers = 2
+	}
 	chunks := planChunks(dur, chunkLen)
 	nChunks := len(chunks)
 	results := make([]chunkAnalysis, nChunks)
@@ -883,12 +894,18 @@ func refineWithScenes(ctx context.Context, ms *mediaSource, segs []segment, ener
 		}
 		out = append(out, r)
 	}
-	// de-overlap after refinement
+	// de-overlap after refinement: move the later start to the next
+	// natural boundary (scene cut / quiet-run end) instead of truncating
+	// it mid-scene to the previous segment's end.
 	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
 	var final []segment
 	for _, sg := range out {
 		if n := len(final); n > 0 && sg.Start < final[n-1].End {
-			sg.Start = final[n-1].End
+			if nb := nextNaturalBoundary(energy, cuts, final[n-1].End, dur); nb > 0 && nb < sg.End {
+				sg.Start = nb
+			} else {
+				continue
+			}
 			if sg.End-sg.Start < 8 {
 				continue
 			}
