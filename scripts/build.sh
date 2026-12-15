@@ -34,23 +34,56 @@ for n in z.namelist():
 PY
 fi
 
-# --- Bengali TTS engine (espeak-ng, official upstream MSI) ---
+# --- Bengali TTS engine (espeak-ng 1.52.0) ---
 # Story-video mode speaks Bengali through espeak-ng ("bn" voice). The
 # Windows installer and portable zip bundle the engine beside the exe so
 # fresh installs can render voice without a separate espeak-ng install.
-# Pinned to the official 1.52.0 MSI and verified by SHA-256, like yt-dlp.
+#
+# Binaries come from the official 1.52.0 MSI (SHA-256 verified, like yt-dlp).
+# The voice DATA must NOT come from the MSI: 7z flattens the MSI into a
+# single directory, and espeak-ng cannot find any voice in a flat dir
+# (voices live at lang/<family>/<lang>, e.g. lang/inc/bn). Shipping the
+# flat extraction is exactly how the earlier build broke Bengali TTS.
+# So the data is built from the official 1.52.0 source tarball (SHA-256
+# verified) with the upstream CMake "data" target, which produces the
+# proper hierarchy (voices/!v, lang/inc/bn, bn_dict, phontab, ...).
 ESPEAK_VERSION="1.52.0"
 ESPEAK_SHA256="7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9"
+ESPEAK_SRC_SHA256="bb4338102ff3b49a81423da8a1a158b420124b055b60fa76cfb4b18677130a23"
 if [ ! -f dist/espeak-ng/espeak_ng.exe ]; then
-  echo "Fetching espeak-ng $ESPEAK_VERSION..."
+  echo "Fetching espeak-ng $ESPEAK_VERSION (MSI, binaries only)..."
   curl -fsSL -o /tmp/espeak-ng.msi "https://github.com/espeak-ng/espeak-ng/releases/download/$ESPEAK_VERSION/espeak-ng.msi"
   echo "$ESPEAK_SHA256  /tmp/espeak-ng.msi" | sha256sum -c -
   rm -rf dist/espeak-ng && mkdir -p dist/espeak-ng
   7z x -odist/espeak-ng /tmp/espeak-ng.msi > /dev/null
   test -f dist/espeak-ng/espeak_ng.exe
   test -f dist/espeak-ng/libespeak_ng.dll
-  test -f dist/espeak-ng/bn_dict
 fi
+if [ ! -f dist/espeak-data-build/espeak-ng-data/lang/inc/bn ]; then
+  echo "Building espeak-ng voice data $ESPEAK_VERSION from source..."
+  curl -fsSL -o /tmp/espeak-ng-src.tar.gz "https://github.com/espeak-ng/espeak-ng/archive/refs/tags/$ESPEAK_VERSION.tar.gz"
+  echo "$ESPEAK_SRC_SHA256  /tmp/espeak-ng-src.tar.gz" | sha256sum -c -
+  rm -rf dist/espeak-data-build /tmp/espeak-data-src
+  mkdir -p /tmp/espeak-data-src
+  tar xzf /tmp/espeak-ng-src.tar.gz -C /tmp/espeak-data-src --strip-components=1
+  cmake -S /tmp/espeak-data-src -B dist/espeak-data-build -DCMAKE_BUILD_TYPE=Release -DUSE_LIBPCAUDIO=OFF -DUSE_LIBSONIC=OFF -DUSE_MBROLA=OFF -DUSE_KLATT=ON -DUSE_ASYNC=ON > /dev/null
+  cmake --build dist/espeak-data-build --target data > /dev/null
+  test -f dist/espeak-data-build/espeak-ng-data/lang/inc/bn
+  test -f dist/espeak-data-build/espeak-ng-data/bn_dict
+  test -d dist/espeak-data-build/espeak-ng-data/voices/!v
+fi
+
+# verify_espeak_data <data-dir>: fail the build unless the packaged data
+# tree actually yields the Bengali voice through the 1.52.0 engine.
+# Uses the host espeak-ng binary built from the same 1.52.0 source above.
+verify_espeak_data() {
+  local dir="$1" host_bin="dist/espeak-data-build/src/espeak-ng"
+  test -x "$host_bin"
+  ESPEAK_DATA_PATH="$dir" "$host_bin" --voices=bn | grep -q "Bengali"
+  ESPEAK_DATA_PATH="$dir" "$host_bin" -v bn -p 50 -s 120 -w /tmp/espeak-verify.wav "আমি" 2>/dev/null
+  test -s /tmp/espeak-verify.wav
+  echo "espeak-ng data OK: bn voice found in $dir"
+}
 
 # --- Version info + icon resources ---
 go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest
@@ -99,21 +132,26 @@ rm -rf dist/payload && mkdir -p dist/payload
 cp dist/ReelStudio.exe dist/yt-dlp.exe dist/ffmpeg.exe dist/payload/
 cp dist/espeak-ng/espeak_ng.exe dist/espeak-ng/libespeak_ng.dll dist/payload/
 mkdir -p dist/payload/espeak-ng-data
-# espeak-ng-data: every voice-data file from the MSI except the two binaries.
-cp -r dist/espeak-ng/. dist/payload/espeak-ng-data/
-rm -f dist/payload/espeak-ng-data/espeak_ng.exe dist/payload/espeak-ng-data/libespeak_ng.dll
+# espeak-ng-data: the voice-data tree built from source above (proper
+# hierarchy: voices/!v, lang/inc/bn, bn_dict, ...). Never copy the flat
+# MSI extraction here — espeak-ng finds no voice in a flat directory.
+cp -r dist/espeak-data-build/espeak-ng-data/. dist/payload/espeak-ng-data/
+verify_espeak_data dist/payload/espeak-ng-data
 cp README.txt dist/payload/
 printf "%s" "$VERSION_NUM" > dist/payload/version.txt
 cp -r extension dist/payload/extension
 cp dist/ReelStudio-Extension.crx dist/payload/extension/
-(cd dist/payload && zip -qr ../../installer/payload.zip .)
+# NB: remove the old zips first — `zip` updates in place and never deletes
+# stale entries, so a renamed/removed file (like the old flat
+# espeak-ng-data files) would otherwise stay in the shipped archive.
+(cd dist/payload && rm -f ../../installer/payload.zip && zip -qr ../../installer/payload.zip .)
 (cd installer && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.setupVersion=$VERSION_NUM -X main.extID=$EXT_ID -X main.extVersion=$EXT_VERSION" -o ../dist/ReelStudio-Setup.exe .)
 
 # --- Extension zip (unpacked folder + crx) ---
 rm -rf dist/extzip && mkdir -p dist/extzip
 cp -r extension/* dist/extzip/
 cp dist/ReelStudio-Extension.crx dist/extzip/
-(cd dist/extzip && zip -qr ../ReelStudio-Extension.zip .)
+(cd dist/extzip && rm -f ../ReelStudio-Extension.zip && zip -qr ../ReelStudio-Extension.zip .)
 
 # --- Portable zip ---
 echo "Packaging portable..."
@@ -121,8 +159,8 @@ rm -rf dist/portable && mkdir -p dist/portable/ReelStudio-Portable
 cp dist/ReelStudio.exe dist/yt-dlp.exe dist/ffmpeg.exe dist/portable/ReelStudio-Portable/
 cp dist/espeak-ng/espeak_ng.exe dist/espeak-ng/libespeak_ng.dll dist/portable/ReelStudio-Portable/
 mkdir -p dist/portable/ReelStudio-Portable/espeak-ng-data
-cp -r dist/espeak-ng/. dist/portable/ReelStudio-Portable/espeak-ng-data/
-rm -f dist/portable/ReelStudio-Portable/espeak-ng-data/espeak_ng.exe dist/portable/ReelStudio-Portable/espeak-ng-data/libespeak_ng.dll
+cp -r dist/espeak-data-build/espeak-ng-data/. dist/portable/ReelStudio-Portable/espeak-ng-data/
+verify_espeak_data dist/portable/ReelStudio-Portable/espeak-ng-data
 printf "ReelStudio portable mode: data and videos stay in this folder.\r\n" > dist/portable/ReelStudio-Portable/portable.txt
 cp README.txt dist/portable/ReelStudio-Portable/
 cp -r extension dist/portable/ReelStudio-Portable/extension
@@ -178,7 +216,7 @@ open(base + "Add-Extension.bat", "w", newline="\r\n").write(add)
 open(base + "Remove-Extension.bat", "w", newline="\r\n").write(remove)
 open(base + "README-PORTABLE.txt", "w", newline="\r\n").write(readme)
 PYEOF
-(cd dist/portable && zip -qr ../ReelStudio-Portable.zip ReelStudio-Portable)
+(cd dist/portable && rm -f ../ReelStudio-Portable.zip && zip -qr ../ReelStudio-Portable.zip ReelStudio-Portable)
 
 ls -lh dist/ReelStudio.exe dist/ReelStudio-Setup.exe dist/ReelStudio-Extension.zip dist/ReelStudio-Portable.zip
 echo "Build complete: ReelStudio AI $VERSION"

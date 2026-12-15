@@ -130,6 +130,11 @@ func findTTSEngine() string {
 		filepath.Join(exeDir, "tools", "espeak_ng.exe"),
 		filepath.Join(exeDir, "tools", "espeak-ng"),
 	}
+	// Android: the app extracts the bundled espeak-ng binary to its
+	// files dir (HOME is set to the files dir by the Java shell).
+	if home := os.Getenv("HOME"); home != "" {
+		cands = append(cands, filepath.Join(home, "espeak-ng"))
+	}
 	for _, c := range cands {
 		if _, err := os.Stat(c); err == nil {
 			ttsEngineOnce.path = c
@@ -143,6 +148,39 @@ func findTTSEngine() string {
 	if p, err := exec.LookPath("espeak"); err == nil {
 		ttsEngineOnce.path = p
 		return p
+	}
+	return ""
+}
+
+// espeakDataPath finds the espeak-ng-data directory (voices, dictionaries).
+// Android: the Java shell extracts the bundled data to the app files dir
+// (HOME) and sets RS_ESPEAK_DATA. Windows: the data sits beside the exe.
+// Returns "" when no usable data dir exists — then espeak-ng falls back to
+// its own compiled-in search, so an invalid path is never forced on it.
+func espeakDataPath() string {
+	cands := []string{}
+	if p := os.Getenv("RS_ESPEAK_DATA"); p != "" {
+		cands = append(cands, p)
+	}
+	if home := os.Getenv("HOME"); home != "" {
+		cands = append(cands, filepath.Join(home, "espeak-ng-data"))
+	}
+	cands = append(cands, filepath.Join(exeDir, "espeak-ng-data"))
+	for _, c := range cands {
+		if fi, err := os.Stat(c); err == nil && fi.IsDir() {
+			// A usable data dir must have the compiled phoneme data AND
+			// the voices/ + lang/ subdirectories. (The Windows payload
+			// copies the MSI extraction flat, so a dir with phondata
+			// but no voices/ subdir must NOT be selected — espeak-ng
+			// would then find no voices at all.)
+			if _, err := os.Stat(filepath.Join(c, "phondata")); err == nil {
+				if _, err := os.Stat(filepath.Join(c, "voices")); err == nil {
+					if _, err := os.Stat(filepath.Join(c, "lang")); err == nil {
+						return c
+					}
+				}
+			}
+		}
 	}
 	return ""
 }
@@ -170,6 +208,9 @@ func synthVoice(ctx context.Context, voice StoryVoice, text, outWav string) (flo
 	defer os.Remove(tfPath)
 	args := []string{"-v", "bn", "-p", strconv.Itoa(voice.Pitch), "-s", strconv.Itoa(voice.Speed), "-w", outWav, "-f", tfPath}
 	cmd := exec.CommandContext(ctx, eng, args...)
+	if dp := espeakDataPath(); dp != "" {
+		cmd.Env = append(os.Environ(), "ESPEAK_DATA_PATH="+dp)
+	}
 	hideWindow(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

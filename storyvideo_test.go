@@ -256,6 +256,35 @@ func TestTemplatesAndSample(t *testing.T) {
 	}
 }
 
+func TestEspeakDataPathRejectsFlatDir(t *testing.T) {
+	storyTestSetup(t)
+	// A flat data dir (phondata present but no voices/ or lang/
+	// subdirectories, like the Windows MSI extraction) must NOT be
+	// selected — espeak-ng finds no voices in it.
+	flat := t.TempDir()
+	if err := os.WriteFile(filepath.Join(flat, "phondata"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A properly laid-out data dir must be selected.
+	good := t.TempDir()
+	for _, d := range []string{"voices", "lang"} {
+		if err := os.MkdirAll(filepath.Join(good, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(good, "phondata"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RS_ESPEAK_DATA", flat)
+	if got := espeakDataPath(); got != "" {
+		t.Fatalf("flat dir selected: %q", got)
+	}
+	t.Setenv("RS_ESPEAK_DATA", good)
+	if got := espeakDataPath(); got != good {
+		t.Fatalf("good dir not selected: %q", got)
+	}
+}
+
 func TestVoicesDistinct(t *testing.T) {
 	storyTestSetup(t)
 	if findTTSEngine() == "" {

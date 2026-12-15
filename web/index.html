@@ -10,8 +10,16 @@
 @font-face{font-family:'Hind Siliguri';src:url('/fonts/hind-bengali-500.woff2') format('woff2');font-weight:500}
 @font-face{font-family:'Hind Siliguri';src:url('/fonts/hind-bengali-600.woff2') format('woff2');font-weight:600}
 @font-face{font-family:'Hind Siliguri';src:url('/fonts/hind-bengali-700.woff2') format('woff2');font-weight:700}
-:root{--accent:#8b5cf6;--accent2:#ec4899;--accent3:#f97316;--bg:#0b0b14;--bg2:#12121f;--card:#171728;--card2:#1e1e33;--text:#f2f2fa;--muted:#9a9ab5;--border:#262640;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444;--radius:16px}
-body.light{--bg:#f4f4fb;--bg2:#ececf6;--card:#ffffff;--card2:#f6f6fc;--text:#17172a;--muted:#5f5f78;--border:#e2e2f0}
+:root{--accent:#0b7cff;--accent2:#00b3e3;--accent3:#2563eb;--bg:#0b0b14;--bg2:#12121f;--card:#171728;--card2:#1e1e33;--text:#f2f2fa;--muted:#9a9ab5;--border:#262640;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444;--radius:16px;--shadow:0 30px 80px rgba(0,0,0,.45)}
+/* Premium light theme (MyGP-style): clean white cards, soft shadows, fresh blue accent */
+body.light{--bg:#eef4fb;--bg2:#ffffff;--card:#ffffff;--card2:#f3f8fd;--text:#0e1e33;--muted:#5a6b84;--border:#dce7f3;--shadow:0 10px 28px rgba(13,42,82,.09)}
+body.light .card{box-shadow:var(--shadow)}
+body.light .sidebar{box-shadow:6px 0 24px rgba(13,42,82,.06)}
+body.light .btn{box-shadow:0 6px 16px rgba(11,124,255,.28)}
+body.light .auth-box{box-shadow:0 24px 60px rgba(13,42,82,.16)}
+body.light .icon-btn,body.light .user-chip{box-shadow:0 4px 14px rgba(13,42,82,.07)}
+body.light .inp{background:#ffffff}
+body.light .sv-stage{box-shadow:0 12px 32px rgba(13,42,82,.18)}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Hind Siliguri',system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
 button{font-family:inherit;cursor:pointer}
@@ -183,7 +191,7 @@ h2{font-size:19px}
 }
 </style>
 </head>
-<body>
+<body class="light">
 
 <!-- AUTH -->
 <div id="authView">
@@ -252,7 +260,7 @@ h2{font-size:19px}
     <div class="topbar">
       <h1 id="pageTitle">ড্যাশবোর্ড</h1>
       <button class="icon-btn" onclick="toggleLang()" id="langBtn" title="Language">EN</button>
-      <button class="icon-btn" onclick="toggleTheme()" title="Theme">🌓</button>
+      <button class="icon-btn" id="themeBtn" onclick="toggleTheme()" title="থিম বদলান (লাইট / ডার্ক)">☀️</button>
       <div style="position:relative">
         <button class="icon-btn" onclick="toggleNotifs()">🔔<span class="badge-dot" id="notifBadge" style="display:none">0</span></button>
         <div class="notif-panel" id="notifPanel"></div>
@@ -560,14 +568,15 @@ h2{font-size:19px}
     <section class="view" id="view-settings">
       <div class="grid2">
         <div class="card"><h3 class="mb" data-i18n="set_theme">থিম ও রঙ</h3>
-          <div class="row"><span data-i18n="set_dark">ডার্ক মোড</span><label class="switch"><input type="checkbox" id="setDark" checked onchange="applySettingsFromUI()"><span class="tr"></span></label></div>
+          <div class="row"><span data-i18n="set_dark">ডার্ক মোড</span><label class="switch"><input type="checkbox" id="setDark" onchange="applySettingsFromUI()"><span class="tr"></span></label></div>
           <label class="lbl mt" data-i18n="set_accent">প্রিমিয়াম কালার থিম</label>
           <div class="row" id="accentRow">
+            <div class="theme-dot" data-a="#0b7cff" style="background:linear-gradient(120deg,#0b7cff,#00b3e3)" onclick="setAccent('#0b7cff')"></div>
             <div class="theme-dot" data-a="#8b5cf6" style="background:linear-gradient(120deg,#8b5cf6,#ec4899)" onclick="setAccent('#8b5cf6')"></div>
             <div class="theme-dot" data-a="#059669" style="background:linear-gradient(120deg,#059669,#84cc16)" onclick="setAccent('#059669')"></div>
             <div class="theme-dot" data-a="#ea580c" style="background:linear-gradient(120deg,#ea580c,#f59e0b)" onclick="setAccent('#ea580c')"></div>
             <div class="theme-dot" data-a="#0284c7" style="background:linear-gradient(120deg,#0284c7,#22d3ee)" onclick="setAccent('#0284c7')"></div>
-            <input type="color" id="accentCustom" value="#8b5cf6" onchange="setAccent(this.value)" style="width:44px;height:38px;border:none;background:none;cursor:pointer">
+            <input type="color" id="accentCustom" value="#0b7cff" onchange="setAccent(this.value)" style="width:44px;height:38px;border:none;background:none;cursor:pointer">
           </div>
           <label class="lbl mt" data-i18n="set_lang">ভাষা / Language</label>
           <div class="seg" id="segLang"><button class="on" data-v="bn">বাংলা</button><button data-v="en">English</button></div>
@@ -814,9 +823,12 @@ function enterApp(){
 }
 function applyThemeFromSettings(){
   if(!me)return; const s=me.settings||{};
-  document.body.classList.toggle('light',s.theme==='light');
-  setAccent(s.accent||'#8b5cf6',true);
-  $('setDark').checked=s.theme!=='light'; $('setEco').checked=!!s.eco; $('setSound').checked=s.notifySound!==false;
+  // Light is the default theme (only an explicit 'dark' choice stays dark)
+  const isLight=s.theme!=='dark';
+  document.body.classList.toggle('light',isLight);
+  setAccent(s.accent||'#0b7cff',true);
+  $('setDark').checked=!isLight; $('setEco').checked=!!s.eco; $('setSound').checked=s.notifySound!==false;
+  const tb=$('themeBtn'); if(tb)tb.textContent=isLight?'☀️':'🌙';
   document.querySelectorAll('#segLang button').forEach(b=>b.classList.toggle('on',b.dataset.v===(s.lang||'bn')));
 }
 function setAccent(a,skipSave){
@@ -881,7 +893,7 @@ function applySettingsFromUI(){
   me.settings.eco=$('setEco').checked; me.settings.notifySound=$('setSound').checked;
   document.body.classList.toggle('light',me.settings.theme==='light'); saveSettings();
 }
-function toggleTheme(){me.settings.theme=me.settings.theme==='light'?'dark':'light';document.body.classList.toggle('light',me.settings.theme==='light');$('setDark').checked=me.settings.theme!=='light';saveSettings()}
+function toggleTheme(){const isLight=(me.settings.theme||'light')!=='light';me.settings.theme=isLight?'light':'dark';document.body.classList.toggle('light',isLight);$('setDark').checked=!isLight;const tb=$('themeBtn');if(tb)tb.textContent=isLight?'☀️':'🌙';saveSettings()}
 function toggleLang(){me.settings.lang=lang()==='bn'?'en':'bn';applyLang();saveSettings();document.querySelectorAll('#segLang button').forEach(b=>b.classList.toggle('on',b.dataset.v===me.settings.lang))}
 
 // ---------- navigation ----------
@@ -1011,7 +1023,7 @@ function drawTimeline(j){
   const en=j.energy||[];
   en.forEach((v,i)=>{const x=i/(en.length-1||1)*W;const y=H-10-v*(H-50);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
   ctx.stroke();
-  ctx.fillStyle='#9a9ab5';ctx.font='13px sans-serif';
+  ctx.fillStyle=getComputedStyle(document.body).getPropertyValue('--muted').trim()||'#5a6b84';ctx.font='13px sans-serif';
   ctx.fillText('0:00',6,H-4);ctx.fillText(fmtTime(dur),W-52,H-4);
 }
 async function cancelJob(id){await api(`/api/jobs/${id}/cancel`,{method:'POST'});toast('কাজ বাতিল করা হয়েছে');openJob(id)}
@@ -1206,7 +1218,7 @@ async function loadAnalytics(){
     const c=$('anChart');const ctx=c.getContext('2d');c.width=c.offsetWidth*2;c.height=340;
     const days=d.perDay||[];const max=Math.max(1,...days.map(x=>x.count));
     const bw=c.width/7;
-    days.forEach((x,i)=>{const h=(x.count/max)*240;const grd=ctx.createLinearGradient(0,300-h,0,300);grd.addColorStop(0,'#ec4899');grd.addColorStop(1,'#8b5cf6');ctx.fillStyle=grd;ctx.beginPath();ctx.roundRect(i*bw+18,300-h,bw-36,h||4,10);ctx.fill();ctx.fillStyle='#9a9ab5';ctx.font='22px sans-serif';ctx.textAlign='center';ctx.fillText(x.count,i*bw+bw/2,290-h);ctx.fillText(x.day.slice(5),i*bw+bw/2,330)});
+    days.forEach((x,i)=>{const h=(x.count/max)*240;const grd=ctx.createLinearGradient(0,300-h,0,300);grd.addColorStop(0,'#00b3e3');grd.addColorStop(1,'#0b7cff');ctx.fillStyle=grd;ctx.beginPath();ctx.roundRect(i*bw+18,300-h,bw-36,h||4,10);ctx.fill();ctx.fillStyle=getComputedStyle(document.body).getPropertyValue('--muted').trim()||'#5a6b84';ctx.font='22px sans-serif';ctx.textAlign='center';ctx.fillText(x.count,i*bw+bw/2,290-h);ctx.fillText(x.day.slice(5),i*bw+bw/2,330)});
     const ps=d.publishStats||{};const keys=Object.keys(ps);
     $('anPlatform').innerHTML=keys.length?`<table><tr><th>প্ল্যাটফর্ম</th><th>পোস্ট</th><th>ভিউ</th><th>লাইক</th></tr>${keys.map(k=>`<tr><td>${k}</td><td>${ps[k].posts}</td><td>${ps[k].views}</td><td>${ps[k].likes}</td></tr>`).join('')}</table>`:'<p class="muted">এখনো পাবলিশ করা হয়নি। পাবলিশের পর ভিউ/লাইক যোগ করলে এখানে দেখাবে।</p>';
   }catch(e){toast(e.message)}
