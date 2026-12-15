@@ -61,6 +61,32 @@ input,select,textarea{font-family:inherit}
 .user-chip{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--border);padding:7px 14px 7px 8px;border-radius:99px}
 .avatar{width:32px;height:32px;border-radius:50%;background:linear-gradient(120deg,var(--accent),var(--accent2));display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff}
 .view{display:none}.view.on{display:block}
+/* story video studio */
+.sv-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.sv-tabs button{border:1px solid var(--border);background:var(--card2);color:var(--muted);padding:9px 16px;border-radius:10px;font-weight:600;font-size:14px}
+.sv-tabs button.on{background:linear-gradient(120deg,var(--accent),var(--accent2));color:#fff;border-color:transparent}
+.sv-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px}
+.sv-pick{border:2px solid var(--border);border-radius:12px;background:var(--card2);padding:6px;cursor:pointer;text-align:center}
+.sv-pick img{width:100%;border-radius:8px;display:block}
+.sv-pick .nm{font-size:12px;font-weight:600;margin-top:4px;line-height:1.4}
+.sv-pick.on{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 40%,transparent)}
+.sv-chips{display:flex;gap:8px;flex-wrap:wrap}
+.sv-chip{border:1px solid var(--border);background:var(--card2);border-radius:10px;padding:8px 12px;font-size:13px;font-weight:600;cursor:pointer;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sv-chip.on{background:linear-gradient(120deg,var(--accent),var(--accent2));color:#fff;border-color:transparent}
+.sv-chip .dur{opacity:.75;font-weight:400}
+.sv-stage{position:relative;background:#000;border-radius:16px;overflow:hidden;margin:0 auto}
+.sv-stage img,.sv-stage video{width:100%;height:100%;object-fit:contain;display:block}
+.sv-safe{position:absolute;inset:8%;border:2px dashed #ffeb3b;border-radius:8px;pointer-events:none;display:none}
+.sv-safe.on{display:block}
+.sv-safe::after{content:'SAFE ZONE';position:absolute;top:6px;left:8px;color:#ffeb3b;font-size:11px;font-weight:700;letter-spacing:1px}
+.sv-voice{display:flex;gap:8px;flex-wrap:wrap}
+.sv-voice button{border:1px solid var(--border);background:var(--card2);color:var(--text);padding:10px 14px;border-radius:11px;font-weight:600;font-size:14px}
+.sv-voice button.on{background:linear-gradient(120deg,var(--accent),var(--accent2));color:#fff;border-color:transparent}
+.sv-tpl{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.sv-tpl-card{border:1px solid var(--border);background:var(--card2);border-radius:14px;padding:14px;cursor:pointer}
+.sv-tpl-card:hover{border-color:var(--accent)}
+.sv-nav-group{border-top:1px solid var(--border);margin-top:10px;padding-top:10px}
+.sv-nav-lbl{font-size:11px;font-weight:700;letter-spacing:1px;color:var(--muted);padding:0 12px 6px}
 .grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
 .stat-num{font-size:32px;font-weight:700}
@@ -202,6 +228,7 @@ h2{font-size:19px}
     <div class="side-logo"><img src="/icon.png" alt=""><b>ReelStudio <span class="grad">AI</span></b></div>
     <button class="nav-btn on" data-view="dashboard" onclick="showView('dashboard')"><span class="ic">🏠</span><span class="tx" data-i18n="nav_dashboard">ড্যাশবোর্ড</span></button>
     <button class="nav-btn" data-view="create" onclick="showView('create')"><span class="ic">🎬</span><span class="tx" data-i18n="nav_create">রিলস বানাও</span></button>
+    <button class="nav-btn" data-view="story" onclick="showView('story')"><span class="ic">📖</span><span class="tx">গল্প ভিডিও</span></button>
     <button class="nav-btn" data-view="jobs" onclick="showView('jobs')"><span class="ic">📁</span><span class="tx" data-i18n="nav_history">আমার ভিডিও</span></button>
     <button class="nav-btn" data-view="publish" onclick="showView('publish')"><span class="ic">🚀</span><span class="tx" data-i18n="nav_publish">পাবলিশ</span></button>
     <button class="nav-btn" data-view="analytics" onclick="showView('analytics')"><span class="ic">📊</span><span class="tx" data-i18n="nav_analytics">অ্যানালিটিক্স</span></button>
@@ -210,6 +237,14 @@ h2{font-size:19px}
     <button class="nav-btn" data-view="settings" onclick="showView('settings')"><span class="ic">⚙️</span><span class="tx" data-i18n="nav_settings">সেটিংস</span></button>
     <div style="flex:1"></div>
     <div class="card" style="padding:14px" id="sidePlanCard"></div>
+    <div class="sv-nav-group">
+      <div class="sv-nav-lbl">শর্টকাট</div>
+      <button class="nav-btn" onclick="showView('dashboard')"><span class="ic">🏠</span><span class="tx">হোম</span></button>
+      <button class="nav-btn" onclick="showView('jobs')"><span class="ic">📁</span><span class="tx">প্রজেক্ট</span></button>
+      <button class="nav-btn" onclick="toggleTheme()"><span class="ic">🎨</span><span class="tx">Look + থিম</span></button>
+      <button class="nav-btn" onclick="showView('create')"><span class="ic">🛠️</span><span class="tx">টুল</span></button>
+      <button class="nav-btn" onclick="showView('stock')"><span class="ic">🖼️</span><span class="tx">Stock</span></button>
+    </div>
     <button class="nav-btn" onclick="logout()"><span class="ic">🚪</span><span class="tx" data-i18n="nav_logout">লগআউট</span></button>
   </aside>
 
@@ -238,6 +273,15 @@ h2{font-size:19px}
         <div class="between"><h3 data-i18n="quick_create">⚡ দ্রুত রিলস বানাও</h3><span class="chip chip-acc">YouTube · Facebook · Instagram · TikTok · Live</span></div>
         <div class="row mt"><input id="quickUrl" class="inp" placeholder="ভিডিওর লিংক পেস্ট করুন…"><button class="btn" onclick="quickCreate()" data-i18n="make_reels">রিলস বানাও</button></div>
         <p class="muted small mt" data-i18n="quick_hint">লিংক দিলেই AI বিশ্লেষণ করে সেরা ৪টি রিলস বানিয়ে দেবে। লম্বা নাটক/মুভির জন্য “রিলস বানাও” পেজে স্টোরি সামারি মোড আছে।</p>
+      </div>
+      <div class="card mt">
+        <div class="between"><h3>📖 গল্প ভিডিও</h3><span class="chip chip-acc">নতুন</span></div>
+        <p class="muted small mt" style="line-height:1.6">লেখা, JSON বা SRT থেকে কার্টুন চরিত্র + গ্রামবাংলা ব্যাকগ্রাউন্ড + ভয়েস সহ পূর্ণ গল্প ভিডিও বানান।</p>
+        <div class="row mt" style="flex-wrap:wrap">
+          <button class="btn" onclick="openStoryNew()">✨ নতুন ভিডিও বানান</button>
+          <button class="btn btn-ghost" onclick="openStoryPaste()">📋 শুধু Paste</button>
+          <button class="btn btn-ghost" onclick="openLastProject()">📂 চলমান প্রজেক্ট খুলুন</button>
+        </div>
       </div>
       <div class="card mt"><h3 class="mb" data-i18n="recent">সাম্প্রতিক কাজ</h3><div id="dashJobs"></div></div>
     </section>
@@ -329,6 +373,120 @@ h2{font-size:19px}
       <p class="muted small mt" id="createOutHint"></p>
       <p class="muted small mt" data-i18n="create_hint">কাজ শুরু হলে আপনি অফলাইনে গেলেও বা অ্যাপ বন্ধ করলেও কাজ সারিতে থেকে যাবে — অ্যাপ আবার খুললেই অটো রিজিউম হবে।</p>
       <div id="createProgress"></div>
+    </section>
+
+    <!-- STORY VIDEO -->
+    <section class="view" id="view-story">
+      <div class="card">
+        <div class="between"><h3 class="mb">📖 গল্প ভিডিও বানান</h3><span class="chip chip-acc">লেখা → ভিডিও</span></div>
+        <p class="muted small" style="line-height:1.6">টপিক লিখুন → সিনে ভাগ হবে → চরিত্র ও ব্যাকগ্রাউন্ড বেছে নিন → ভয়েস দিন → ভিডিও বানান।</p>
+        <div class="fgroup mt"><label class="lbl">গল্পের শিরোনাম</label><input id="svTitle" class="inp" placeholder="যেমন: দাদির কোল"></div>
+        <div class="sv-tabs" id="svTabs">
+          <button class="on" data-k="text" onclick="storyTab('text')">✍️ লেখা থেকে</button>
+          <button data-k="json" onclick="storyTab('json')">📋 JSON Paste</button>
+          <button data-k="srt" onclick="storyTab('srt')">📄 SRT</button>
+        </div>
+        <div id="svTextBox">
+          <textarea id="svText" class="inp" rows="6" placeholder="গল্পটি বাংলায় লিখুন… যেমন: এক ছিল এক ছোট্ট গ্রাম। সেই গ্রামে থাকত এক দাদি।"></textarea>
+          <div class="row mt"><button class="btn" onclick="splitStoryUI()">✂️ সিনে ভাগ করুন</button></div>
+        </div>
+        <div id="svJsonBox" style="display:none">
+          <textarea id="svJson" class="inp" rows="6" placeholder='{"title":"গল্প","scenes":[{"text":"এক ছিল রাজা","sub":"এক ছিল রাজা","dur":4,"anim":"up"}]}'></textarea>
+          <div class="row mt" style="flex-wrap:wrap">
+            <button class="btn" onclick="pasteJsonLoad()">📋 Clipboard থেকে Paste + লোড</button>
+            <button class="btn btn-ghost" onclick="loadJsonUI()">JSON লোড করুন</button>
+            <button class="btn btn-ghost" onclick="appendJsonUI()">➕ পরের অংশ যোগ করুন</button>
+            <button class="btn btn-ghost" onclick="copyVoiceTextUI()">🔊 শুধু ভয়েসের টেক্সট Copy</button>
+          </div>
+          <div class="err-msg" id="svJsonErr"></div>
+        </div>
+        <div id="svSrtBox" style="display:none">
+          <textarea id="svSrt" class="inp" rows="6" placeholder="1&#10;00:00:01,000 --> 00:00:04,500&#10;এক ছিল রাজা।"></textarea>
+          <div class="row mt" style="flex-wrap:wrap">
+            <button class="btn" onclick="parseSrtUI()">📄 SRT থেকে সিন বানান</button>
+            <label class="btn btn-ghost" style="display:inline-block">📂 SRT ফাইল আপলোড<input type="file" id="svSrtFile" accept=".srt,text/plain" hidden onchange="srtFilePicked(this)"></label>
+            <span class="muted small" id="svSrtFileName"></span>
+          </div>
+          <div class="err-msg" id="svSrtErr"></div>
+          <p class="muted small mt">SRT ফাইল থাকলে আপলোড করুন — একই পার্সার দিয়ে সিন বানানো হবে, সময়সহ।</p>
+        </div>
+      </div>
+
+      <div class="card mt">
+        <h3 class="mb">🎙️ ভয়েস</h3>
+        <div class="sv-voice" id="svVoiceRow"></div>
+        <div id="svVoiceUploadBox" style="display:none" class="mt">
+          <label class="file-drop" style="display:block"><b>🎵 নিজের ভয়েস/অডিও আপলোড করুন</b><br><span id="svVoiceFileName">MP3 / WAV / M4A / OGG — ভিডিওর সিন এই ভয়েসের গতিতে চলবে</span><input type="file" id="svVoiceFile" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac" hidden onchange="voiceFilePicked(this)"></label>
+          <p class="muted small mt" style="line-height:1.6">ভয়েস আপলোড করলে প্রতিটি সিনের দৈর্ঘ্য ভয়েসের কথার দৈর্ঘ্য অনুযায়ী বদলে যাবে (নীরবতা দেখে ভাগ করা হয়; SRT-র সময় থাকলে সেই সময়ই ব্যবহার হয়)।</p>
+        </div>
+        <div class="row mt">
+          <button class="btn btn-ghost btn-sm" onclick="previewVoiceUI()">🔊 কণ্ঠ শুনুন</button>
+          <span class="muted small" id="svVoiceStatus"></span>
+        </div>
+        <audio id="svVoiceAudio" style="display:none" controls></audio>
+      </div>
+
+      <div class="card mt">
+        <h3 class="mb">🎭 চরিত্র বেছে নিন <span class="muted small">(বেছে নেওয়া চরিত্র সিনে বসবে)</span></h3>
+        <div class="sv-picker" id="svCharPicker"></div>
+      </div>
+
+      <div class="card mt">
+        <h3 class="mb">🏡 ব্যাকগ্রাউন্ড — গ্রামবাংলা রূপকথা</h3>
+        <div class="sv-picker" id="svBgPicker"></div>
+        <h3 class="mb mt">🧺 প্রপস <span class="muted small">(গল্পের শব্দ দেখে অটো বসে, নিজেও বদলাতে পারবেন)</span></h3>
+        <div class="sv-chips" id="svPropPicker"></div>
+      </div>
+
+      <div class="card mt">
+        <h3 class="mb">🗂️ টেমপ্লেট গ্যালারি</h3>
+        <div class="sv-tpl" id="svTemplates"></div>
+        <div class="row mt"><button class="btn" onclick="loadSampleStory()">📖 নমুনা রূপকথা দেখুন — “দাদির কোল”</button></div>
+      </div>
+
+      <div class="card mt" id="svSceneCard" style="display:none">
+        <h3 class="mb">🎬 সিন <span class="muted small" id="svSceneCount"></span></h3>
+        <div class="sv-chips" id="svChips"></div>
+        <div id="svSceneEdit" class="mt"></div>
+      </div>
+
+      <div class="card mt" id="svPreviewCard" style="display:none">
+        <div class="between"><h3>▶️ প্রিভিউ</h3><span class="chip" id="svPreviewInfo"></span></div>
+        <div class="row mt" style="flex-wrap:wrap;align-items:center">
+          <div class="seg" id="svAspectSeg"><button class="on" data-v="9:16">9:16</button><button data-v="16:9">16:9</button><button data-v="1:1">1:1</button><button data-v="4:5">4:5</button></div>
+          <button class="btn btn-sm btn-ghost" id="svSafeBtn" onclick="toggleSafeZone()">⬜ Safe zone</button>
+          <button class="btn btn-sm btn-ghost" id="svVideoOnlyBtn" onclick="toggleVideoOnly()">🎬 শুধু ভিডিও</button>
+          <button class="btn btn-sm" id="svPlayBtn" onclick="previewPlay()">▶️ চালান</button>
+          <button class="btn btn-sm btn-ghost" onclick="previewPause()">⏸️ Pause</button>
+          <button class="btn btn-sm btn-ghost" onclick="previewStop()">⏹️ Stop</button>
+        </div>
+        <div class="mt" style="display:flex;justify-content:center">
+          <div class="sv-stage" id="svStage" style="width:300px;height:533px">
+            <img id="svPreviewImg" alt="">
+            <video id="svPreviewVideo" controls style="display:none"></video>
+            <div class="sv-safe" id="svSafe"></div>
+          </div>
+        </div>
+        <div class="card mt" id="svTextPanel" style="background:var(--card2)">
+          <div class="lbl">লেখা ও সাবটাইটেল</div>
+          <div id="svTextPanelBody" class="muted" style="line-height:1.8"></div>
+        </div>
+        <div class="row mt" style="flex-wrap:wrap">
+          <button class="btn" id="svRenderBtn" onclick="renderStoryUI()">🎬 ভিডিও বানান</button>
+          <button class="btn btn-ghost" onclick="saveStoryProjectUI()">💾 প্রজেক্ট সেভ করুন</button>
+          <button class="btn btn-ghost" onclick="previewStoryUI()">🔄 প্রিভিউ আবার বানান</button>
+        </div>
+        <div id="svRenderStatus" class="mt"></div>
+        <video id="svResultVideo" controls style="display:none;width:100%;max-width:420px;margin:16px auto 0;border-radius:14px"></video>
+      </div>
+    </section>
+
+    <!-- STOCK -->
+    <section class="view" id="view-stock">
+      <div class="card"><h3 class="mb">🖼️ Stock — ব্যাকগ্রাউন্ড, চরিত্র ও প্রপস</h3><p class="muted small" style="line-height:1.6">গল্প ভিডিওর সব আঁকা উপকরণ এখানে দেখুন — যেকোনো একটিতে ক্লিক করলে গল্প ভিডিও পেজে সেটি বেছে নেওয়া হবে।</p></div>
+      <div class="card mt"><h3 class="mb">🏡 ব্যাকগ্রাউন্ড</h3><div class="sv-picker" id="stockBg"></div></div>
+      <div class="card mt"><h3 class="mb">🎭 চরিত্র (২৪টি)</h3><div class="sv-picker" id="stockChar"></div></div>
+      <div class="card mt"><h3 class="mb">🧺 প্রপস</h3><div class="sv-picker" id="stockProp"></div></div>
     </section>
 
     <!-- JOBS / HISTORY -->
@@ -538,15 +696,15 @@ let me=null, authMode='login', mode='reels', currentJob=null, editCtx=null, pubC
 let pollTimer=null;
 
 const I18N={
- bn:{nav_dashboard:'ড্যাশবোর্ড',nav_create:'রিলস বানাও',nav_history:'আমার ভিডিও',nav_publish:'পাবলিশ',nav_analytics:'অ্যানালিটিক্স',nav_plans:'প্ল্যান',nav_admin:'অ্যাডমিন প্যানেল',nav_settings:'সেটিংস',nav_logout:'লগআউট',st_videos:'মোট ভিডিও',st_reels:'তৈরি রিলস',st_today:'আজকের কাজ',st_plan:'আপনার প্ল্যান',quick_create:'⚡ দ্রুত রিলস বানাও',make_reels:'রিলস বানাও',quick_hint:'লিংক দিলেই AI বিশ্লেষণ করে সেরা ৪টি রিলস বানিয়ে দেবে। লম্বা নাটক/মুভির জন্য “রিলস বানাও” পেজে স্টোরি সামারি মোড আছে।',recent:'সাম্প্রতিক কাজ',src_title:'১) ভিডিওর লিংক বা ফাইল দিন',live_mins:'লাইভ ভিডিও হলে: কত মিনিট রেকর্ড করবে? (সাধারণ ভিডিওতে 0)',mode_title:'২) কী বানাতে চান?',mode_reels:'৪টি রিলস',mode_reels_d:'AI সেরা হাইলাইট খুঁজে আলাদা আলাদা রিলস বানাবে — Reels / Shorts / TikTok-এর জন্য তৈরি।',mode_story:'স্টোরি সামারি',mode_story_d:'লম্বা নাটক/মুভির (৩ ঘণ্টা হলেও) মূল সংলাপের সিন কেটে শুধু সামারি ভিডিও — ৩ ঘণ্টার সিনেমায় অটো ~৩৫ মিনিট। Agency Unlimited ও সুপার অ্যাডমিনদের জন্য।',opt_aspect:'ভিডিওর সাইজ',opt_quality:'কোয়ালিটি',opt_len:'প্রতিটি রিলসের দৈর্ঘ্য',opt_storylen:'সামারির দৈর্ঘ্য',opt_fit:'ফ্রেম স্টাইল',opt_cropx:'ক্রপ পজিশন',edit_title:'৩) মিউজিক, লোগো ও লেখা (ঐচ্ছিক)',opt_music:'ব্যাকগ্রাউন্ড মিউজিক (অডিও ফাইল)',opt_musicvol:'মিউজিকের ভলিউম',opt_keepaudio:'আসল সংলাপের শব্দ রাখুন',opt_logo:'আপনার লোগো (PNG)',opt_logopos:'লোগো কোথায় বসবে?',opt_logosize:'লোগোর সাইজ ও স্বচ্ছতা',opt_text:'ভিডিওর উপর লেখা (শিরোনাম)',opt_textpos:'লেখার জায়গা',opt_eco:'ব্যাটারি সাশ্রয়ী মোড (Eco)',create_btn:'🤖 AI দিয়ে বানাও',create_hint:'কাজ শুরু হলে আপনি অফলাইনে গেলেও বা অ্যাপ বন্ধ করলেও কাজ সারিতে থেকে যাবে — অ্যাপ আবার খুললেই অটো রিজিউম হবে।',history_title:'রেন্ডারিং হিস্ট্রি',back:'ফিরে যান',pub_title:'পাবলিশ কিউ ও শিডিউলার',pub_hint:'সময় ঠিক করে রাখুন — সময় হলে নোটিফিকেশন আসবে, এক ক্লিকে প্ল্যাটফর্মের আপলোড পেজ খুলবে আর ক্যাপশন কপি হয়ে যাবে।',an_jobs:'মোট কাজ',an_outputs:'মোট ভিডিও তৈরি',an_success:'সফলতার হার',an_views:'মোট ভিউ (পাবলিশ করা)',an_chart:'গত ৭ দিনের কাজ',an_platform:'প্ল্যাটফর্ম অনুযায়ী পারফরম্যান্স',my_payments:'আমার পেমেন্ট',adm_payments:'পেমেন্ট যাচাই (বাকি)',adm_users:'ইউজার ম্যানেজমেন্ট',adm_settings:'পেমেন্ট গেটওয়ে সেটিংস',save:'সেভ করুন',set_theme:'থিম ও রঙ',set_dark:'ডার্ক মোড',set_accent:'প্রিমিয়াম কালার থিম',set_lang:'ভাষা / Language',set_eco:'ব্যাটারি সাশ্রয়ী মোড (ডিফল্ট)',set_sound:'নোটিফিকেশন সাউন্ড',set_security:'নিরাপত্তা',set_enc:'আপনার সব ডেটা এই কম্পিউটারে AES-256 এনক্রিপশনে সুরক্ষিত থাকে।',set_pin:'অ্যাপ লক PIN (৪–৮ সংখ্যা, খালি রাখলে বন্ধ)',set_bio:'বায়োমেট্রিক (Windows Hello)',set_backup:'ক্লাউড সিঙ্ক ও ব্যাকআপ',set_syncfolder:'ক্লাউড ফোল্ডার (Google Drive / OneDrive ফোল্ডারের পথ)',set_syncpass:'সিঙ্ক/ব্যাকআপ পাসওয়ার্ড',set_syncnow:'☁️ এখনই সিঙ্ক করুন',set_export:'ব্যাকআপ ডাউনলোড',set_restore_sync:'ক্লাউড থেকে রিস্টোর',set_backup_hint:'অন্য কম্পিউটারে একই পাসওয়ার্ড দিয়ে ব্যাকআপ রিস্টোর করলেই সব অ্যাকাউন্ট ও হিস্ট্রি ফিরে আসবে (মাল্টি-ডিভাইস)।',set_about:'অ্যাপ সম্পর্কে',set_outfolder:'ভিডিও সেভের ফোল্ডার (যেকোনো ড্রাইভ)',set_outfolder_now:'এখন সেভ হচ্ছে',set_outfolder_hint:'খালি রাখলে ডিফল্ট ফোল্ডারে সেভ হবে। শুধু ড্রাইভ লিখলেও চলবে (যেমন D:) — ReelStudio ফোল্ডার তৈরি হয়ে যাবে। আগের ভিডিওগুলো আগের ফোল্ডারেই থাকবে।',set_ext_hint:'ব্রাউজার এক্সটেনশন: ইনস্টলের সময় অটো যোগ হয় (ব্রাউজার রিস্টার্টে "Add extension" চাপুন)। ভিডিও পেজে রাইট-ক্লিক → “ReelStudio-তে পাঠাও”। ম্যানুয়ালি যোগ করতে ইনস্টল ফোল্ডারের extension ফোল্ডারটি chrome://extensions থেকে Load unpacked করুন।',set_ext_btn:'এক্সটেনশন যোগ করার নিয়ম'},
- en:{nav_dashboard:'Dashboard',nav_create:'Create Reels',nav_history:'My Videos',nav_publish:'Publish',nav_analytics:'Analytics',nav_plans:'Plans',nav_admin:'Admin Panel',nav_settings:'Settings',nav_logout:'Logout',st_videos:'Total videos',st_reels:'Reels created',st_today:'Jobs today',st_plan:'Your plan',quick_create:'⚡ Quick reels',make_reels:'Make reels',quick_hint:'Paste a link and AI will find the best 4 reels. For long dramas/movies use Story Summary on the Create page.',recent:'Recent jobs',src_title:'1) Video link or file',live_mins:'Live video? Minutes to record (0 for normal videos)',mode_title:'2) What to create?',mode_reels:'4 Reels',mode_reels_d:'AI finds the best highlights and makes separate reels for Reels / Shorts / TikTok.',mode_story:'Story Summary',mode_story_d:'Cuts the main dialogue scenes of a long drama/movie (even 3 hours) into just a summary video — auto ~35 min for a 3-hour film. For Agency Unlimited and super admins.',opt_aspect:'Video size',opt_quality:'Quality',opt_len:'Each reel length',opt_storylen:'Summary length',opt_fit:'Frame style',opt_cropx:'Crop position',edit_title:'3) Music, logo & text (optional)',opt_music:'Background music (audio file)',opt_musicvol:'Music volume',opt_keepaudio:'Keep original dialogue audio',opt_logo:'Your logo (PNG)',opt_logopos:'Logo position',opt_logosize:'Logo size & opacity',opt_text:'Text on video (title)',opt_textpos:'Text position',opt_eco:'Battery saver mode (Eco)',create_btn:'🤖 Create with AI',create_hint:'Jobs stay queued even if you go offline or close the app — they auto-resume on next launch.',history_title:'Rendering history',back:'Back',pub_title:'Publish queue & scheduler',pub_hint:'Schedule posts — you will get a notification when due, one click opens the upload page with caption copied.',an_jobs:'Total jobs',an_outputs:'Videos created',an_success:'Success rate',an_views:'Total views (published)',an_chart:'Last 7 days',an_platform:'Performance by platform',my_payments:'My payments',adm_payments:'Payment verification',adm_users:'User management',adm_settings:'Payment gateway settings',save:'Save',set_theme:'Theme & colors',set_dark:'Dark mode',set_accent:'Premium color theme',set_lang:'Language / ভাষা',set_eco:'Battery saver by default',set_sound:'Notification sound',set_security:'Security',set_enc:'All your data is protected on this PC with AES-256 encryption.',set_pin:'App lock PIN (4–8 digits, empty = off)',set_bio:'Biometric (Windows Hello)',set_backup:'Cloud sync & backup',set_syncfolder:'Cloud folder (Google Drive / OneDrive path)',set_syncpass:'Sync/backup password',set_syncnow:'☁️ Sync now',set_export:'Download backup',set_restore_sync:'Restore from cloud',set_backup_hint:'Restore with the same password on another PC to get all accounts & history back (multi-device).',set_about:'About',set_outfolder:'Video save folder (any drive)',set_outfolder_now:'Currently saving to',set_outfolder_hint:'Leave empty for the default folder. A bare drive works too (e.g. D:) — a ReelStudio folder will be created. Older videos stay in their original folder.',set_ext_hint:'Browser extension: auto-added during install (click "Add extension" on next browser start). Right-click a video page → “Send to ReelStudio”. Manual add: Load unpacked the extension folder from the install directory at chrome://extensions.',set_ext_btn:'How to add the extension'}
+ bn:{nav_dashboard:'ড্যাশবোর্ড',nav_create:'রিলস বানাও',nav_story:'গল্প ভিডিও',nav_stock:'Stock',nav_history:'আমার ভিডিও',nav_publish:'পাবলিশ',nav_analytics:'অ্যানালিটিক্স',nav_plans:'প্ল্যান',nav_admin:'অ্যাডমিন প্যানেল',nav_settings:'সেটিংস',nav_logout:'লগআউট',st_videos:'মোট ভিডিও',st_reels:'তৈরি রিলস',st_today:'আজকের কাজ',st_plan:'আপনার প্ল্যান',quick_create:'⚡ দ্রুত রিলস বানাও',make_reels:'রিলস বানাও',quick_hint:'লিংক দিলেই AI বিশ্লেষণ করে সেরা ৪টি রিলস বানিয়ে দেবে। লম্বা নাটক/মুভির জন্য “রিলস বানাও” পেজে স্টোরি সামারি মোড আছে।',recent:'সাম্প্রতিক কাজ',src_title:'১) ভিডিওর লিংক বা ফাইল দিন',live_mins:'লাইভ ভিডিও হলে: কত মিনিট রেকর্ড করবে? (সাধারণ ভিডিওতে 0)',mode_title:'২) কী বানাতে চান?',mode_reels:'৪টি রিলস',mode_reels_d:'AI সেরা হাইলাইট খুঁজে আলাদা আলাদা রিলস বানাবে — Reels / Shorts / TikTok-এর জন্য তৈরি।',mode_story:'স্টোরি সামারি',mode_story_d:'লম্বা নাটক/মুভির (৩ ঘণ্টা হলেও) মূল সংলাপের সিন কেটে শুধু সামারি ভিডিও — ৩ ঘণ্টার সিনেমায় অটো ~৩৫ মিনিট। Agency Unlimited ও সুপার অ্যাডমিনদের জন্য।',opt_aspect:'ভিডিওর সাইজ',opt_quality:'কোয়ালিটি',opt_len:'প্রতিটি রিলসের দৈর্ঘ্য',opt_storylen:'সামারির দৈর্ঘ্য',opt_fit:'ফ্রেম স্টাইল',opt_cropx:'ক্রপ পজিশন',edit_title:'৩) মিউজিক, লোগো ও লেখা (ঐচ্ছিক)',opt_music:'ব্যাকগ্রাউন্ড মিউজিক (অডিও ফাইল)',opt_musicvol:'মিউজিকের ভলিউম',opt_keepaudio:'আসল সংলাপের শব্দ রাখুন',opt_logo:'আপনার লোগো (PNG)',opt_logopos:'লোগো কোথায় বসবে?',opt_logosize:'লোগোর সাইজ ও স্বচ্ছতা',opt_text:'ভিডিওর উপর লেখা (শিরোনাম)',opt_textpos:'লেখার জায়গা',opt_eco:'ব্যাটারি সাশ্রয়ী মোড (Eco)',create_btn:'🤖 AI দিয়ে বানাও',create_hint:'কাজ শুরু হলে আপনি অফলাইনে গেলেও বা অ্যাপ বন্ধ করলেও কাজ সারিতে থেকে যাবে — অ্যাপ আবার খুললেই অটো রিজিউম হবে।',history_title:'রেন্ডারিং হিস্ট্রি',back:'ফিরে যান',pub_title:'পাবলিশ কিউ ও শিডিউলার',pub_hint:'সময় ঠিক করে রাখুন — সময় হলে নোটিফিকেশন আসবে, এক ক্লিকে প্ল্যাটফর্মের আপলোড পেজ খুলবে আর ক্যাপশন কপি হয়ে যাবে।',an_jobs:'মোট কাজ',an_outputs:'মোট ভিডিও তৈরি',an_success:'সফলতার হার',an_views:'মোট ভিউ (পাবলিশ করা)',an_chart:'গত ৭ দিনের কাজ',an_platform:'প্ল্যাটফর্ম অনুযায়ী পারফরম্যান্স',my_payments:'আমার পেমেন্ট',adm_payments:'পেমেন্ট যাচাই (বাকি)',adm_users:'ইউজার ম্যানেজমেন্ট',adm_settings:'পেমেন্ট গেটওয়ে সেটিংস',save:'সেভ করুন',set_theme:'থিম ও রঙ',set_dark:'ডার্ক মোড',set_accent:'প্রিমিয়াম কালার থিম',set_lang:'ভাষা / Language',set_eco:'ব্যাটারি সাশ্রয়ী মোড (ডিফল্ট)',set_sound:'নোটিফিকেশন সাউন্ড',set_security:'নিরাপত্তা',set_enc:'আপনার সব ডেটা এই কম্পিউটারে AES-256 এনক্রিপশনে সুরক্ষিত থাকে।',set_pin:'অ্যাপ লক PIN (৪–৮ সংখ্যা, খালি রাখলে বন্ধ)',set_bio:'বায়োমেট্রিক (Windows Hello)',set_backup:'ক্লাউড সিঙ্ক ও ব্যাকআপ',set_syncfolder:'ক্লাউড ফোল্ডার (Google Drive / OneDrive ফোল্ডারের পথ)',set_syncpass:'সিঙ্ক/ব্যাকআপ পাসওয়ার্ড',set_syncnow:'☁️ এখনই সিঙ্ক করুন',set_export:'ব্যাকআপ ডাউনলোড',set_restore_sync:'ক্লাউড থেকে রিস্টোর',set_backup_hint:'অন্য কম্পিউটারে একই পাসওয়ার্ড দিয়ে ব্যাকআপ রিস্টোর করলেই সব অ্যাকাউন্ট ও হিস্ট্রি ফিরে আসবে (মাল্টি-ডিভাইস)।',set_about:'অ্যাপ সম্পর্কে',set_outfolder:'ভিডিও সেভের ফোল্ডার (যেকোনো ড্রাইভ)',set_outfolder_now:'এখন সেভ হচ্ছে',set_outfolder_hint:'খালি রাখলে ডিফল্ট ফোল্ডারে সেভ হবে। শুধু ড্রাইভ লিখলেও চলবে (যেমন D:) — ReelStudio ফোল্ডার তৈরি হয়ে যাবে। আগের ভিডিওগুলো আগের ফোল্ডারেই থাকবে।',set_ext_hint:'ব্রাউজার এক্সটেনশন: ইনস্টলের সময় অটো যোগ হয় (ব্রাউজার রিস্টার্টে "Add extension" চাপুন)। ভিডিও পেজে রাইট-ক্লিক → “ReelStudio-তে পাঠাও”। ম্যানুয়ালি যোগ করতে ইনস্টল ফোল্ডারের extension ফোল্ডারটি chrome://extensions থেকে Load unpacked করুন।',set_ext_btn:'এক্সটেনশন যোগ করার নিয়ম'},
+ en:{nav_dashboard:'Dashboard',nav_create:'Create Reels',nav_story:'Story Video',nav_stock:'Stock',nav_history:'My Videos',nav_publish:'Publish',nav_analytics:'Analytics',nav_plans:'Plans',nav_admin:'Admin Panel',nav_settings:'Settings',nav_logout:'Logout',st_videos:'Total videos',st_reels:'Reels created',st_today:'Jobs today',st_plan:'Your plan',quick_create:'⚡ Quick reels',make_reels:'Make reels',quick_hint:'Paste a link and AI will find the best 4 reels. For long dramas/movies use Story Summary on the Create page.',recent:'Recent jobs',src_title:'1) Video link or file',live_mins:'Live video? Minutes to record (0 for normal videos)',mode_title:'2) What to create?',mode_reels:'4 Reels',mode_reels_d:'AI finds the best highlights and makes separate reels for Reels / Shorts / TikTok.',mode_story:'Story Summary',mode_story_d:'Cuts the main dialogue scenes of a long drama/movie (even 3 hours) into just a summary video — auto ~35 min for a 3-hour film. For Agency Unlimited and super admins.',opt_aspect:'Video size',opt_quality:'Quality',opt_len:'Each reel length',opt_storylen:'Summary length',opt_fit:'Frame style',opt_cropx:'Crop position',edit_title:'3) Music, logo & text (optional)',opt_music:'Background music (audio file)',opt_musicvol:'Music volume',opt_keepaudio:'Keep original dialogue audio',opt_logo:'Your logo (PNG)',opt_logopos:'Logo position',opt_logosize:'Logo size & opacity',opt_text:'Text on video (title)',opt_textpos:'Text position',opt_eco:'Battery saver mode (Eco)',create_btn:'🤖 Create with AI',create_hint:'Jobs stay queued even if you go offline or close the app — they auto-resume on next launch.',history_title:'Rendering history',back:'Back',pub_title:'Publish queue & scheduler',pub_hint:'Schedule posts — you will get a notification when due, one click opens the upload page with caption copied.',an_jobs:'Total jobs',an_outputs:'Videos created',an_success:'Success rate',an_views:'Total views (published)',an_chart:'Last 7 days',an_platform:'Performance by platform',my_payments:'My payments',adm_payments:'Payment verification',adm_users:'User management',adm_settings:'Payment gateway settings',save:'Save',set_theme:'Theme & colors',set_dark:'Dark mode',set_accent:'Premium color theme',set_lang:'Language / ভাষা',set_eco:'Battery saver by default',set_sound:'Notification sound',set_security:'Security',set_enc:'All your data is protected on this PC with AES-256 encryption.',set_pin:'App lock PIN (4–8 digits, empty = off)',set_bio:'Biometric (Windows Hello)',set_backup:'Cloud sync & backup',set_syncfolder:'Cloud folder (Google Drive / OneDrive path)',set_syncpass:'Sync/backup password',set_syncnow:'☁️ Sync now',set_export:'Download backup',set_restore_sync:'Restore from cloud',set_backup_hint:'Restore with the same password on another PC to get all accounts & history back (multi-device).',set_about:'About',set_outfolder:'Video save folder (any drive)',set_outfolder_now:'Currently saving to',set_outfolder_hint:'Leave empty for the default folder. A bare drive works too (e.g. D:) — a ReelStudio folder will be created. Older videos stay in their original folder.',set_ext_hint:'Browser extension: auto-added during install (click "Add extension" on next browser start). Right-click a video page → “Send to ReelStudio”. Manual add: Load unpacked the extension folder from the install directory at chrome://extensions.',set_ext_btn:'How to add the extension'}
 };
 function lang(){return (me&&me.settings&&me.settings.lang)||'bn'}
 function T(k){return (I18N[lang()]&&I18N[lang()][k])||I18N.bn[k]||k}
 function applyLang(){
   document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=T(el.dataset.i18n)});
   $('langBtn').textContent=lang()==='bn'?'EN':'বাং';
-  const titles={dashboard:'nav_dashboard',create:'nav_create',jobs:'nav_history',jobdetail:'nav_history',publish:'nav_publish',analytics:'nav_analytics',plans:'nav_plans',admin:'nav_admin',settings:'nav_settings'};
+  const titles={dashboard:'nav_dashboard',create:'nav_create',story:'nav_story',stock:'nav_stock',jobs:'nav_history',jobdetail:'nav_history',publish:'nav_publish',analytics:'nav_analytics',plans:'nav_plans',admin:'nav_admin',settings:'nav_settings'};
   const cur=document.querySelector('.view.on'); if(cur){const v=cur.id.replace('view-',''); $('pageTitle').textContent=T(titles[v]||'nav_dashboard')}
 }
 function toast(msg){
@@ -727,7 +885,7 @@ function toggleTheme(){me.settings.theme=me.settings.theme==='light'?'dark':'lig
 function toggleLang(){me.settings.lang=lang()==='bn'?'en':'bn';applyLang();saveSettings();document.querySelectorAll('#segLang button').forEach(b=>b.classList.toggle('on',b.dataset.v===me.settings.lang))}
 
 // ---------- navigation ----------
-const TITLES={dashboard:'nav_dashboard',create:'nav_create',jobs:'nav_history',jobdetail:'nav_history',publish:'nav_publish',analytics:'nav_analytics',plans:'nav_plans',admin:'nav_admin',settings:'nav_settings'};
+const TITLES={dashboard:'nav_dashboard',create:'nav_create',story:'nav_story',stock:'nav_stock',jobs:'nav_history',jobdetail:'nav_history',publish:'nav_publish',analytics:'nav_analytics',plans:'nav_plans',admin:'nav_admin',settings:'nav_settings'};
 function showView(v){
   document.querySelectorAll('.view').forEach(x=>x.classList.remove('on'));
   $('view-'+v).classList.add('on');
@@ -740,6 +898,8 @@ function showView(v){
   if(v==='plans')loadPlans();
   if(v==='admin')loadAdmin();
   if(v==='create')checkPending();
+  if(v==='story')loadStoryMeta();
+  if(v==='stock')loadStock();
   if(v==='settings'){ loadBrand(); loadEngine(); }
   window.scrollTo(0,0);
 }
@@ -1241,8 +1401,340 @@ function openExtGuide(){
 function openModal(id){$(id).classList.add('on')}
 function closeModal(id){$(id).classList.remove('on');const v=$('editPreview');if(v)v.pause()}
 
+// ---------- story video ----------
+let sv={scenes:[],sel:0,title:'',aspect:'9:16',quality:720,voiceMode:'tts-female',voiceFile:null,charId:'',bgId:'',meta:null,frames:[],fidx:0,timer:null,playing:false,videoOnly:false,safeZone:false,renderJobId:0};
+function bnD(n){return String(n).replace(/[0-9]/g,d=>'০১২৩৪৫৬৭৮৯'[+d])}
+function svApi(p,o){return api(p,o)}
+async function loadStoryMeta(){
+  if(sv.meta)return sv.meta;
+  try{
+    sv.meta=await svApi('/api/story/meta');
+    if(sv.meta.voiceEngine&&!sv.meta.voiceEngine.available)toast(sv.meta.voiceEngine.hint);
+    renderVoicePicker(); renderCharPicker(); renderBgPicker(); renderPropPicker(); renderTemplates();
+  }catch(e){toast(e.message)}
+  return sv.meta;
+}
+function renderVoicePicker(){
+  const m=sv.meta; if(!m)return;
+  $('svVoiceRow').innerHTML=m.voices.map(v=>`<button data-v="${v.id}" class="${v.id===sv.voiceMode?'on':''}" onclick="setVoiceMode('${v.id}')" title="${esc(v.desc)}">${v.id==='upload'?'🎵 ':v.id==='tts-female'?'👩 ':v.id==='tts-male'?'👨 ':'📖 '}${esc(v.name)}</button>`).join('');
+  $('svVoiceUploadBox').style.display=sv.voiceMode==='upload'?'block':'none';
+}
+function setVoiceMode(id){
+  sv.voiceMode=id; renderVoicePicker();
+  $('svVoiceStatus').textContent=id==='upload'?'ভয়েস ফাইল আপলোড করুন — সিনের সময় ভয়েস অনুযায়ী বদলে যাবে।':(sv.meta.voices.find(v=>v.id===id)||{}).desc||'';
+}
+function voiceFilePicked(inp){
+  const f=inp.files&&inp.files[0];
+  if(!f)return;
+  sv.voiceFile=f; $('svVoiceFileName').textContent='✓ '+f.name+' ('+Math.round(f.size/1024)+' KB)';
+  toast('ভয়েস ফাইল নেওয়া হয়েছে ✓');
+}
+async function previewVoiceUI(){
+  if(sv.voiceMode==='upload'){toast('আপলোড করা ভয়েসের প্রিভিউ নেই — ফাইলটি শুনে নিন');return}
+  const text=(sv.scenes[sv.sel]&&sv.scenes[sv.sel].text)||(sv.scenes[0]&&sv.scenes[0].text)||'এক ছিল এক ছোট্ট গ্রাম, সেখানে থাকত এক দাদি আর তার নাতি।';
+  $('svVoiceStatus').textContent='কণ্ঠ বানানো হচ্ছে…';
+  try{
+    const d=await svApi('/api/story/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({voice:sv.voiceMode,text})});
+    const a=$('svVoiceAudio'); a.src=d.audio; a.style.display='block'; a.play();
+    $('svVoiceStatus').textContent='▶️ শুনুন — '+(sv.meta.voices.find(v=>v.id===sv.voiceMode)||{}).name+' ('+d.duration.toFixed(1)+'s)';
+  }catch(e){$('svVoiceStatus').textContent=e.message}
+}
+function renderCharPicker(){
+  const m=sv.meta; if(!m)return;
+  $('svCharPicker').innerHTML=m.characters.map(c=>`<div class="sv-pick ${c.id===sv.charId?'on':''}" onclick="pickChar('${c.id}')" title="${esc(c.name)}"><img src="/api/story/asset?kind=char&id=${c.id}&w=160" alt=""><div class="nm">${esc(c.name)}</div></div>`).join('');
+}
+function renderBgPicker(){
+  const m=sv.meta; if(!m)return;
+  $('svBgPicker').innerHTML=m.backgrounds.map(b=>`<div class="sv-pick ${b.id===sv.bgId?'on':''}" onclick="pickBg('${b.id}')" title="${esc(b.name)}"><img src="/api/story/asset?kind=bg&id=${b.id}&w=220" alt=""><div class="nm">${esc(b.name)}</div></div>`).join('');
+}
+function renderPropPicker(){
+  const m=sv.meta; if(!m)return;
+  $('svPropPicker').innerHTML=m.props.map(p=>`<button class="sv-chip" data-p="${p.id}" onclick="toggleProp('${p.id}')">🧺 ${esc(p.name)}</button>`).join('');
+  refreshPropPicker();
+}
+function refreshPropPicker(){
+  const sc=sv.scenes[sv.sel];
+  document.querySelectorAll('#svPropPicker .sv-chip').forEach(b=>b.classList.toggle('on',!!(sc&&sc.props&&sc.props.includes(b.dataset.p))));
+}
+function pickChar(id){
+  sv.charId=id; renderCharPicker();
+  if(sv.scenes[sv.sel]){sv.scenes[sv.sel].char=id; renderSceneChips(); previewStoryUI();}
+  else toast('চরিত্র বেছে নেওয়া হয়েছে — সিন বানালেই বসবে ✓');
+}
+function pickBg(id){
+  sv.bgId=id; renderBgPicker();
+  if(sv.scenes[sv.sel]){sv.scenes[sv.sel].bg=id; renderSceneChips(); previewStoryUI();}
+  else toast('ব্যাকগ্রাউন্ড বেছে নেওয়া হয়েছে ✓');
+}
+function toggleProp(id){
+  const sc=sv.scenes[sv.sel]; if(!sc){toast('আগে সিন বানান');return}
+  sc.props=sc.props||[];
+  const i=sc.props.indexOf(id);
+  if(i>=0)sc.props.splice(i,1); else if(sc.props.length<2)sc.props.push(id); else {toast('এক সিনে সর্বোচ্চ ২টি প্রপস');return}
+  refreshPropPicker(); previewStoryUI();
+}
+function renderTemplates(){
+  const m=sv.meta; if(!m)return;
+  const cats={};
+  m.templates.forEach(t=>{(cats[t.category]=cats[t.category]||[]).push(t)});
+  $('svTemplates').innerHTML=Object.keys(cats).map(cat=>{
+    const t=cats[cat][0];
+    return `<div class="sv-tpl-card" onclick="loadTemplate('${t.id}')"><b>${esc(cat)}</b><div class="muted small" style="margin-top:6px;line-height:1.6">${esc(t.title)} — ${t.scenes.length}টি সিন</div><div class="muted small">${esc(t.desc)}</div></div>`;
+  }).join('');
+}
+function loadTemplate(id){
+  const t=(sv.meta.templates||[]).find(x=>x.id===id); if(!t)return;
+  setScenes(t.scenes,t.title);
+  toast('টেমপ্লেট লোড হয়েছে: '+t.title+' ✓');
+}
+function loadSampleStory(){
+  loadStoryMeta().then(()=>{
+    const t=(sv.meta.templates||[]).find(x=>x.id==='sample-dadir-kol'); if(!t)return;
+    setScenes(t.scenes,t.title);
+    toast('নমুনা রূপকথা “দাদির কোল” লোড হয়েছে — প্রিভিউ দেখুন, তারপর ভিডিও বানান ✓');
+  });
+}
+function storyTab(k){
+  document.querySelectorAll('#svTabs button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));
+  $('svTextBox').style.display=k==='text'?'block':'none';
+  $('svJsonBox').style.display=k==='json'?'block':'none';
+  $('svSrtBox').style.display=k==='srt'?'block':'none';
+}
+async function parseVia(kind,data){
+  const d=await svApi('/api/story/parse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,data})});
+  return d;
+}
+async function splitStoryUI(){
+  const txt=$('svText').value.trim();
+  if(!txt){toast('আগে গল্পটি লিখুন');return}
+  try{
+    const d=await parseVia('text',txt);
+    setScenes(d.scenes,$('svTitle').value.trim()||'গল্প ভিডিও');
+    toast(d.scenes.length+'টি সিন বানানো হয়েছে ✓');
+  }catch(e){toast(e.message)}
+}
+async function loadJsonUI(){
+  const txt=$('svJson').value.trim();
+  $('svJsonErr').textContent='';
+  if(!txt){$('svJsonErr').textContent='আগে JSON Paste করুন';return}
+  try{
+    const d=await parseVia('json',txt);
+    setScenes(d.scenes,d.title||$('svTitle').value.trim()||'গল্প ভিডিও');
+    if(d.title)$('svTitle').value=d.title;
+    toast(d.scenes.length+'টি সিন লোড হয়েছে ✓');
+  }catch(e){$('svJsonErr').textContent=e.message}
+}
+async function pasteJsonLoad(){
+  try{
+    const t=await navigator.clipboard.readText();
+    if(!t){$('svJsonErr').textContent='Clipboard খালি — আগে JSON কপি করুন';return}
+    $('svJson').value=t; loadJsonUI();
+  }catch(e){$('svJsonErr').textContent='Clipboard পড়া যায়নি — নিজে Paste করুন (Ctrl+V), তারপর “JSON লোড করুন” চাপুন';}
+}
+async function appendJsonUI(){
+  const txt=$('svJson').value.trim();
+  $('svJsonErr').textContent='';
+  if(!txt){$('svJsonErr').textContent='আগে পরের অংশের JSON Paste করুন';return}
+  try{
+    const d=await parseVia('json',txt);
+    setScenes(sv.scenes.concat(d.scenes),sv.title||d.title||'গল্প ভিডিও');
+    toast(d.scenes.length+'টি সিন যোগ হয়েছে ✓ (মোট '+sv.scenes.length+'টি)');
+  }catch(e){$('svJsonErr').textContent=e.message}
+}
+function copyVoiceTextUI(){
+  if(!sv.scenes.length){toast('আগে সিন বানান');return}
+  copyText(sv.scenes.map(s=>s.sub||s.text).join('\n'));
+}
+async function parseSrtUI(){
+  const txt=$('svSrt').value.trim();
+  $('svSrtErr').textContent='';
+  if(!txt){$('svSrtErr').textContent='আগে SRT লেখা Paste করুন অথবা ফাইল আপলোড করুন';return}
+  try{
+    const d=await parseVia('srt',txt);
+    setScenes(d.scenes,$('svTitle').value.trim()||'গল্প ভিডিও');
+    toast(d.scenes.length+'টি সিন বানানো হয়েছে ✓ (SRT সময়সহ)');
+  }catch(e){$('svSrtErr').textContent=e.message}
+}
+async function srtFilePicked(inp){
+  const f=inp.files&&inp.files[0];
+  if(!f)return;
+  $('svSrtFileName').textContent='✓ '+f.name;
+  try{
+    const txt=await f.text();
+    $('svSrt').value=txt;
+    parseSrtUI();
+  }catch(e){$('svSrtErr').textContent='ফাইলটি পড়া যায়নি';}
+}
+function setScenes(scenes,title){
+  sv.scenes=scenes.map(s=>({text:s.text||'',sub:s.sub||s.text||'',dur:s.dur||4.5,anim:s.anim||'zoom',char:s.char||sv.charId||'',bg:s.bg||sv.bgId||'',props:s.props||[],start:s.start||0,end:s.end||0}));
+  sv.title=title||sv.title||'গল্প ভিডিও';
+  sv.sel=0;
+  $('svTitle').value=sv.title;
+  $('svSceneCard').style.display='block';
+  $('svPreviewCard').style.display='block';
+  renderSceneChips(); selectScene(0); previewStoryUI();
+}
+function bnDur(d){return d.toFixed(1).replace('.',',')+'s'}
+function renderSceneChips(){
+  const total=sv.scenes.reduce((a,s)=>a+(s.dur||0),0);
+  $('svSceneCount').textContent='('+sv.scenes.length+'টি সিন · মোট '+total.toFixed(1)+'s)';
+  $('svChips').innerHTML=sv.scenes.map((s,i)=>`<button class="sv-chip ${i===sv.sel?'on':''}" onclick="selectScene(${i})">${bnD(i+1)}. ${esc((s.text||'').slice(0,14))} <span class="dur">${bnDur(s.dur||4.5)}</span></button>`).join('');
+}
+function selectScene(i){
+  sv.sel=i; renderSceneChips(); renderSceneEdit(); refreshPropPicker(); showFrame(i);
+}
+function renderSceneEdit(){
+  const s=sv.scenes[sv.sel]; if(!s){$('svSceneEdit').innerHTML='';return}
+  const m=sv.meta||{characters:[],backgrounds:[],props:[]};
+  $('svSceneEdit').innerHTML=`
+    <div class="fgroup"><label class="lbl">সিন ${bnD(sv.sel+1)}-এর লেখা</label><textarea id="svEditText" class="inp" rows="2" onchange="editSceneField('text',this.value)">${esc(s.text)}</textarea></div>
+    <div class="opt-grid">
+      <div><label class="lbl">সাবটাইটেল / ভয়েসের লেখা</label><input id="svEditSub" class="inp" value="${esc(s.sub||'')}" onchange="editSceneField('sub',this.value)"></div>
+      <div><label class="lbl">দৈর্ঘ্য (সেকেন্ড)</label><input class="inp" type="number" min="2" max="12" step="0.5" value="${s.dur}" onchange="editSceneField('dur',parseFloat(this.value)||4.5)"></div>
+      <div><label class="lbl">অ্যানিমেশন</label><div class="seg">${['zoom','up','down','left','right','fade','none'].map(a=>`<button class="${s.anim===a?'on':''}" onclick="editSceneField('anim','${a}')">${a}</button>`).join('')}</div></div>
+      <div><label class="lbl">চরিত্র</label><select class="inp" onchange="editSceneField('char',this.value)"><option value="">— অটো —</option>${m.characters.map(c=>`<option value="${c.id}" ${s.char===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+      <div><label class="lbl">ব্যাকগ্রাউন্ড</label><select class="inp" onchange="editSceneField('bg',this.value)"><option value="">— অটো —</option>${m.backgrounds.map(b=>`<option value="${b.id}" ${s.bg===b.id?'selected':''}>${esc(b.name)}</option>`).join('')}</select></div>
+    </div>`;
+}
+function editSceneField(k,v){
+  const s=sv.scenes[sv.sel]; if(!s)return;
+  s[k]=v; renderSceneChips(); previewStoryUI();
+}
+function stageSize(){
+  const m={'9:16':[300,533],'16:9':[420,236],'1:1':[360,360],'4:5':[320,400]};
+  return m[sv.aspect]||m['9:16'];
+}
+function setStoryAspect(a){
+  sv.aspect=a;
+  document.querySelectorAll('#svAspectSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===a));
+  const [w,h]=stageSize(); const st=$('svStage'); st.style.width=w+'px'; st.style.height=h+'px';
+  previewStoryUI();
+}
+async function previewStoryUI(){
+  if(!sv.scenes.length)return;
+  try{
+    const d=await svApi('/api/story/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scenes:sv.scenes,aspect:sv.aspect})});
+    sv.frames=d.frames; sv.fidx=0;
+    $('svPreviewInfo').textContent=sv.frames.length+'টি সিন · '+sv.aspect;
+    showFrame(0);
+  }catch(e){toast(e.message)}
+}
+function showFrame(i){
+  if(!sv.frames.length)return;
+  sv.fidx=Math.max(0,Math.min(i,sv.frames.length-1));
+  const f=sv.frames[sv.fidx];
+  $('svPreviewImg').src=f.img;
+  const s=sv.scenes[sv.fidx];
+  $('svTextPanelBody').innerHTML=s?`<b>${esc(s.text)}</b><br><span class="muted">সাবটাইটেল: ${esc(s.sub||s.text)}</span><br><span class="muted small">সিন ${bnD(sv.fidx+1)} · ${bnDur(s.dur||4.5)} · ${esc(s.anim||'zoom')}</span>`:'';
+  document.querySelectorAll('#svChips .sv-chip').forEach((c,idx)=>c.classList.toggle('on',idx===sv.fidx));
+}
+function previewPlay(){
+  if(!sv.frames.length){toast('আগে সিন বানান');return}
+  $('svPreviewVideo').style.display='none'; $('svPreviewImg').style.display='block';
+  if(sv.playing)return;
+  sv.playing=true;
+  const step=()=>{
+    if(!sv.playing)return;
+    const f=sv.frames[sv.fidx];
+    showFrame((sv.fidx+1)%sv.frames.length);
+    sv.timer=setTimeout(step,(f?f.dur:4.5)*1000);
+  };
+  step();
+}
+function previewPause(){sv.playing=false; if(sv.timer)clearTimeout(sv.timer); const v=$('svPreviewVideo'); if(v&&!v.paused)v.pause();}
+function previewStop(){
+  sv.playing=false; if(sv.timer)clearTimeout(sv.timer);
+  sv.fidx=0; showFrame(0);
+  const v=$('svPreviewVideo'); if(v){v.pause(); v.style.display='none'; $('svPreviewImg').style.display='block';}
+}
+function toggleSafeZone(){
+  sv.safeZone=!sv.safeZone;
+  $('svSafe').classList.toggle('on',sv.safeZone);
+  $('svSafeBtn').classList.toggle('on',sv.safeZone);
+}
+function toggleVideoOnly(){
+  sv.videoOnly=!sv.videoOnly;
+  $('svTextPanel').style.display=sv.videoOnly?'none':'block';
+  $('svSceneCard').style.display=sv.videoOnly?'none':'block';
+  $('svVideoOnlyBtn').textContent=sv.videoOnly?'📝 লেখা দেখান':'🎬 শুধু ভিডিও';
+}
+async function renderStoryUI(){
+  if(!sv.scenes.length){toast('আগে সিন বানান');return}
+  if(sv.voiceMode==='upload'&&!sv.voiceFile){toast('ভয়েস আপলোড বেছে নিয়েছেন — অডিও ফাইল দিন');return}
+  const btn=$('svRenderBtn'); btn.disabled=true;
+  $('svRenderStatus').innerHTML='<p class="muted">ভিডিও বানানো হচ্ছে… ভয়েস ও সিন রেন্ডার হচ্ছে।</p>';
+  $('svResultVideo').style.display='none';
+  try{
+    const fd=new FormData();
+    fd.append('title',$('svTitle').value.trim()||'গল্প ভিডিও');
+    fd.append('aspect',sv.aspect);
+    fd.append('quality',String(sv.quality));
+    fd.append('voiceMode',sv.voiceMode);
+    fd.append('scenes',JSON.stringify(sv.scenes));
+    if(sv.voiceFile)fd.append('voiceFile',sv.voiceFile);
+    const d=await fetch('/api/story/render',{method:'POST',body:fd}).then(async r=>{const t=await r.text();let j={};try{j=JSON.parse(t)}catch(e){} if(!r.ok)throw new Error(j.error||('Error '+r.status)); return j;});
+    sv.renderJobId=d.job.id;
+    $('svRenderStatus').innerHTML='<p class="muted">⏳ কাজ #'+d.job.id+' সারিতে — রেন্ডার হচ্ছে…</p>';
+    pollStoryJob(d.job.id);
+  }catch(e){$('svRenderStatus').innerHTML='<p style="color:var(--err)">'+esc(e.message)+'</p>'; btn.disabled=false;}
+}
+async function pollStoryJob(id){
+  try{
+    const d=await svApi('/api/jobs/'+id);
+    const j=d.job;
+    if(j.status==='done'&&j.outputs&&j.outputs[0]){
+      $('svRenderStatus').innerHTML='<p style="color:var(--ok)">✓ গল্প ভিডিও তৈরি! মোট '+(j.duration||0).toFixed(1)+' সেকেন্ড।</p>';
+      const v=$('svResultVideo'); v.src='/api/jobs/'+id+'/outputs/0/stream'; v.style.display='block';
+      $('svRenderBtn').disabled=false; toast('গল্প ভিডিও তৈরি ✓'); loadJobs(true); return;
+    }
+    if(j.status==='error'){
+      $('svRenderStatus').innerHTML='<p style="color:var(--err)">সমস্যা: '+esc(j.error||'রেন্ডার ব্যর্থ')+'</p>';
+      $('svRenderBtn').disabled=false; return;
+    }
+    $('svRenderStatus').innerHTML='<p class="muted">⏳ '+(j.stage||'রেন্ডার হচ্ছে…')+' ('+Math.round(j.progress||0)+'%)</p>';
+    setTimeout(()=>pollStoryJob(id),2000);
+  }catch(e){$('svRenderStatus').innerHTML='<p style="color:var(--err)">'+esc(e.message)+'</p>'; $('svRenderBtn').disabled=false;}
+}
+async function saveStoryProjectUI(){
+  if(!sv.scenes.length){toast('আগে সিন বানান');return}
+  try{
+    await svApi('/api/story/project',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:$('svTitle').value.trim()||'গল্প ভিডিও',aspect:sv.aspect,quality:sv.quality,voiceMode:sv.voiceMode,scenes:sv.scenes})});
+    toast('প্রজেক্ট সেভ হয়েছে ✓');
+  }catch(e){toast(e.message)}
+}
+async function openLastProject(){
+  try{
+    const d=await svApi('/api/story/project/last');
+    const p=d.project;
+    showView('story');
+    await loadStoryMeta();
+    sv.voiceMode=p.voiceMode||'tts-female'; setVoiceMode(sv.voiceMode);
+    sv.aspect=p.aspect||'9:16'; setStoryAspect(sv.aspect);
+    setScenes(p.scenes,p.title);
+    toast('চলমান প্রজেক্ট খুলেছি: '+(p.title||'')+' ✓');
+  }catch(e){toast(e.message); showView('story');}
+}
+function openStoryNew(){showView('story'); setTimeout(()=>$('svText').focus(),100);}
+function openStoryPaste(){showView('story'); storyTab('json'); setTimeout(()=>$('svJson').focus(),100);}
+async function loadStock(){
+  const m=await loadStoryMeta(); if(!m)return;
+  $('stockBg').innerHTML=m.backgrounds.map(b=>`<div class="sv-pick" onclick="stockPick('bg','${b.id}')"><img src="/api/story/asset?kind=bg&id=${b.id}&w=220" alt=""><div class="nm">${esc(b.name)}</div></div>`).join('');
+  $('stockChar').innerHTML=m.characters.map(c=>`<div class="sv-pick" onclick="stockPick('char','${c.id}')"><img src="/api/story/asset?kind=char&id=${c.id}&w=160" alt=""><div class="nm">${esc(c.name)}</div></div>`).join('');
+  $('stockProp').innerHTML=m.props.map(p=>`<div class="sv-pick" onclick="stockPick('prop','${p.id}')"><img src="/api/story/asset?kind=prop&id=${p.id}&w=160" alt=""><div class="nm">${esc(p.name)}</div></div>`).join('');
+}
+function stockPick(kind,id){
+  showView('story');
+  loadStoryMeta().then(()=>{
+    if(kind==='char')pickChar(id);
+    else if(kind==='bg')pickBg(id);
+    else if(sv.scenes[sv.sel])toggleProp(id);
+    else toast('প্রপস বেছে নিতে আগে সিন বানান');
+  });
+}
+
 // ---------- init ----------
 ['segAspect','segQuality','segLen','segStory','segFit','segCropX','segTextPos','editAspect','pubPlatform'].forEach(bindSeg);
+document.querySelectorAll('#svAspectSeg button').forEach(b=>b.onclick=()=>setStoryAspect(b.dataset.v));
 document.querySelectorAll('#coMethod button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#coMethod button').forEach(x=>x.classList.remove('on'));b.classList.add('on');updateCheckoutText()});
 document.querySelectorAll('#jobFilter button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#jobFilter button').forEach(x=>x.classList.remove('on'));b.classList.add('on');loadJobs()});
 document.querySelectorAll('#logoPosGrid button[data-v]').forEach(b=>b.onclick=()=>{document.querySelectorAll('#logoPosGrid button').forEach(x=>x.classList.remove('on'));b.classList.add('on')});

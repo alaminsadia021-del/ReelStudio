@@ -130,55 +130,58 @@ type Output struct {
 }
 
 type Job struct {
-	ID           int       `json:"id"`
-	UserID       int       `json:"userId"`
-	SourceType   string    `json:"sourceType"` // url, file
-	Source       string    `json:"source"`
-	Title        string    `json:"title"`
-	Platform     string    `json:"platform"`
-	Mode         string    `json:"mode"` // reels, story
-	Aspect       string    `json:"aspect"`
-	Quality      int       `json:"quality"`
-	ReelLen      int       `json:"reelLen"`
-	ReelCount    int       `json:"reelCount"`
-	StoryMins    int       `json:"storyMins"`
-	Fit          string    `json:"fit"` // crop, blurpad
-	CropX        string    `json:"cropX"`
-	MusicFile    string    `json:"musicFile,omitempty"`
-	MusicVol     float64   `json:"musicVol"`
-	KeepAudio    bool      `json:"keepAudio"`
-	LogoFile     string    `json:"logoFile,omitempty"`
-	LogoPos      string    `json:"logoPos"`
-	LogoSize     int       `json:"logoSize"`
-	LogoOpacity  float64   `json:"logoOpacity"`
-	TextOverlay  string    `json:"textOverlay,omitempty"`
-	TextPos      string    `json:"textPos"`
-	LiveMinutes  int       `json:"liveMinutes"`
-	Eco          bool      `json:"eco"`
-	Subtitles    bool      `json:"subtitles"`
-	SubLang      string    `json:"subLang"`
-	SubFile      string    `json:"subFile,omitempty"`
-	Transcript   string    `json:"transcript,omitempty"`
-	Speed        float64   `json:"speed"`
-	Zoom         bool      `json:"zoom"`
-	Enhance      bool      `json:"enhance"`
-	Fade         bool      `json:"fade"`
-	SilenceCut   bool      `json:"silenceCut"`
-	Status       string    `json:"status"` // queued, downloading, analyzing, rendering, done, error, cancelled
-	Stage        string    `json:"stage"`
-	Progress     float64   `json:"progress"`
-	Error        string    `json:"error,omitempty"`
-	Duration     float64   `json:"duration"`
-	Energy       []float64 `json:"energy,omitempty"`
-	Scenes       []float64 `json:"scenes,omitempty"`
-	OutputDir    string    `json:"outputDir,omitempty"`
-	OutputFolder string    `json:"outputFolder,omitempty"` // per-job save folder override
-	CropFrac     []float64 `json:"cropFrac,omitempty"`     // detected picture area inside black bars
-	Streamed     bool      `json:"streamed"`               // analyzed directly from stream (no download)
-	ETASeconds   int       `json:"etaSeconds"`             // server-estimated seconds remaining (0 = unknown)
-	Outputs      []Output  `json:"outputs,omitempty"`
-	CreatedAt    string    `json:"createdAt"`
-	FinishedAt   string    `json:"finishedAt,omitempty"`
+	ID            int          `json:"id"`
+	UserID        int          `json:"userId"`
+	SourceType    string       `json:"sourceType"` // url, file
+	Source        string       `json:"source"`
+	Title         string       `json:"title"`
+	Platform      string       `json:"platform"`
+	Mode          string       `json:"mode"` // reels, story, storyvideo
+	Aspect        string       `json:"aspect"`
+	Quality       int          `json:"quality"`
+	StoryScenes   []StoryScene `json:"storyScenes,omitempty"`
+	StoryVoice    string       `json:"storyVoice,omitempty"`
+	StoryVoiceExt string       `json:"storyVoiceExt,omitempty"`
+	ReelLen       int          `json:"reelLen"`
+	ReelCount     int          `json:"reelCount"`
+	StoryMins     int          `json:"storyMins"`
+	Fit           string       `json:"fit"` // crop, blurpad
+	CropX         string       `json:"cropX"`
+	MusicFile     string       `json:"musicFile,omitempty"`
+	MusicVol      float64      `json:"musicVol"`
+	KeepAudio     bool         `json:"keepAudio"`
+	LogoFile      string       `json:"logoFile,omitempty"`
+	LogoPos       string       `json:"logoPos"`
+	LogoSize      int          `json:"logoSize"`
+	LogoOpacity   float64      `json:"logoOpacity"`
+	TextOverlay   string       `json:"textOverlay,omitempty"`
+	TextPos       string       `json:"textPos"`
+	LiveMinutes   int          `json:"liveMinutes"`
+	Eco           bool         `json:"eco"`
+	Subtitles     bool         `json:"subtitles"`
+	SubLang       string       `json:"subLang"`
+	SubFile       string       `json:"subFile,omitempty"`
+	Transcript    string       `json:"transcript,omitempty"`
+	Speed         float64      `json:"speed"`
+	Zoom          bool         `json:"zoom"`
+	Enhance       bool         `json:"enhance"`
+	Fade          bool         `json:"fade"`
+	SilenceCut    bool         `json:"silenceCut"`
+	Status        string       `json:"status"` // queued, downloading, analyzing, rendering, done, error, cancelled
+	Stage         string       `json:"stage"`
+	Progress      float64      `json:"progress"`
+	Error         string       `json:"error,omitempty"`
+	Duration      float64      `json:"duration"`
+	Energy        []float64    `json:"energy,omitempty"`
+	Scenes        []float64    `json:"scenes,omitempty"`
+	OutputDir     string       `json:"outputDir,omitempty"`
+	OutputFolder  string       `json:"outputFolder,omitempty"` // per-job save folder override
+	CropFrac      []float64    `json:"cropFrac,omitempty"`     // detected picture area inside black bars
+	Streamed      bool         `json:"streamed"`               // analyzed directly from stream (no download)
+	ETASeconds    int          `json:"etaSeconds"`             // server-estimated seconds remaining (0 = unknown)
+	Outputs       []Output     `json:"outputs,omitempty"`
+	CreatedAt     string       `json:"createdAt"`
+	FinishedAt    string       `json:"finishedAt,omitempty"`
 }
 
 type Notif struct {
@@ -770,6 +773,7 @@ func main() {
 	mux.HandleFunc("POST /api/ext/job", handleExtJob)
 	mux.HandleFunc("GET /api/pending-links", handlePendingLinks)
 	mux.HandleFunc("POST /api/pending-links/clear", handleClearPendingLinks)
+	registerStoryRoutes(mux)
 	mux.HandleFunc("POST /api/quit", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true})
 		go func() { time.Sleep(300 * time.Millisecond); os.Exit(0) }()

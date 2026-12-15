@@ -773,6 +773,12 @@ func processJob(job Job) {
 		}
 	}
 
+	// story videos need no source video: render straight from scenes.
+	if job.Mode == "storyvideo" {
+		processStoryVideoJob(ctx, job, jobDir, fail, cancelled)
+		return
+	}
+
 	// 1) obtain the media source — URL jobs stream directly (no full
 	// download); file/live jobs use a local file. Streaming failures
 	// fall back to the classic download path.

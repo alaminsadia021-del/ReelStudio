@@ -34,6 +34,24 @@ for n in z.namelist():
 PY
 fi
 
+# --- Bengali TTS engine (espeak-ng, official upstream MSI) ---
+# Story-video mode speaks Bengali through espeak-ng ("bn" voice). The
+# Windows installer and portable zip bundle the engine beside the exe so
+# fresh installs can render voice without a separate espeak-ng install.
+# Pinned to the official 1.52.0 MSI and verified by SHA-256, like yt-dlp.
+ESPEAK_VERSION="1.52.0"
+ESPEAK_SHA256="7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9"
+if [ ! -f dist/espeak-ng/espeak_ng.exe ]; then
+  echo "Fetching espeak-ng $ESPEAK_VERSION..."
+  curl -fsSL -o /tmp/espeak-ng.msi "https://github.com/espeak-ng/espeak-ng/releases/download/$ESPEAK_VERSION/espeak-ng.msi"
+  echo "$ESPEAK_SHA256  /tmp/espeak-ng.msi" | sha256sum -c -
+  rm -rf dist/espeak-ng && mkdir -p dist/espeak-ng
+  7z x -odist/espeak-ng /tmp/espeak-ng.msi > /dev/null
+  test -f dist/espeak-ng/espeak_ng.exe
+  test -f dist/espeak-ng/libespeak_ng.dll
+  test -f dist/espeak-ng/bn_dict
+fi
+
 # --- Version info + icon resources ---
 go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest
 export PATH="$PATH:$(go env GOPATH)/bin"
@@ -79,6 +97,11 @@ echo "Extension ID: $EXT_ID (v$EXT_VERSION)"
 echo "Packaging installer..."
 rm -rf dist/payload && mkdir -p dist/payload
 cp dist/ReelStudio.exe dist/yt-dlp.exe dist/ffmpeg.exe dist/payload/
+cp dist/espeak-ng/espeak_ng.exe dist/espeak-ng/libespeak_ng.dll dist/payload/
+mkdir -p dist/payload/espeak-ng-data
+# espeak-ng-data: every voice-data file from the MSI except the two binaries.
+cp -r dist/espeak-ng/. dist/payload/espeak-ng-data/
+rm -f dist/payload/espeak-ng-data/espeak_ng.exe dist/payload/espeak-ng-data/libespeak_ng.dll
 cp README.txt dist/payload/
 printf "%s" "$VERSION_NUM" > dist/payload/version.txt
 cp -r extension dist/payload/extension
@@ -96,6 +119,10 @@ cp dist/ReelStudio-Extension.crx dist/extzip/
 echo "Packaging portable..."
 rm -rf dist/portable && mkdir -p dist/portable/ReelStudio-Portable
 cp dist/ReelStudio.exe dist/yt-dlp.exe dist/ffmpeg.exe dist/portable/ReelStudio-Portable/
+cp dist/espeak-ng/espeak_ng.exe dist/espeak-ng/libespeak_ng.dll dist/portable/ReelStudio-Portable/
+mkdir -p dist/portable/ReelStudio-Portable/espeak-ng-data
+cp -r dist/espeak-ng/. dist/portable/ReelStudio-Portable/espeak-ng-data/
+rm -f dist/portable/ReelStudio-Portable/espeak-ng-data/espeak_ng.exe dist/portable/ReelStudio-Portable/espeak-ng-data/libespeak_ng.dll
 printf "ReelStudio portable mode: data and videos stay in this folder.\r\n" > dist/portable/ReelStudio-Portable/portable.txt
 cp README.txt dist/portable/ReelStudio-Portable/
 cp -r extension dist/portable/ReelStudio-Portable/extension
