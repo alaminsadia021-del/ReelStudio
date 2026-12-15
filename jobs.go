@@ -1903,8 +1903,33 @@ func pickReelSegments(db, speech []float64, scenes []float64, dur float64, reelL
 			continue
 		}
 		st := snapToScene(scenes, c.start)
+		// A reel must open on a finished line, never mid-sentence: snap
+		// the start to the nearest place dialogue resumes (a line start
+		// or scene cut) within 15s. Snapping to a quiet-run *start*
+		// would be wrong here — it would open the reel on dead air.
+		if b := nearestResumeBoundary(db, scenes, st, 15); b >= 0 {
+			st = b
+		}
 		seg := segment{Start: st, End: snapEndToScene(scenes, st+length, dur), Score: c.score}
 		seg = refineSegment(seg, db, scenes, dur)
+		// If the end still lands mid-dialogue (no silence was reachable
+		// ahead), pull it back to the last natural boundary so the reel
+		// closes on a finished line instead of cutting one off.
+		if b := prevNaturalBoundary(db, scenes, seg.End, 10); b >= 0 && seg.End-b > 1 && b-seg.Start >= 8 {
+			seg.End = b
+		}
+		// Snapping can move two candidates onto the same boundary, so
+		// re-check overlap after snapping.
+		overlap = false
+		for _, p := range picked {
+			if seg.Start < p.End-1 && seg.End > p.Start+1 {
+				overlap = true
+				break
+			}
+		}
+		if overlap {
+			continue
+		}
 		seg.ThumbAt = speechPeakAt(speech, seg.Start, seg.End)
 		picked = append(picked, seg)
 	}
@@ -2050,6 +2075,87 @@ func buildSceneUnits(db, speech []float64, scenes []float64, dur float64, blocke
 		u.Score = windowScore(db, speech, scenes, u.Start, u.End-u.Start, norm, speechNorm, nil)
 	}
 	return final
+}
+
+// prevNaturalBoundary returns the latest natural boundary (scene cut or
+// quiet-run end) at or before t, or -1 if none within maxBack seconds.
+// Used to close a reel on a finished line when no silence is reachable
+// ahead of its end.
+func prevNaturalBoundary(db []float64, scenes []float64, t, maxBack float64) float64 {
+	best := -1.0
+	for _, c := range scenes {
+		if c <= t+0.5 && t-c <= maxBack && c > best {
+			best = c
+		}
+	}
+	for _, s := range silenceEnds(db, 1.5) {
+		if s <= t+0.5 && t-s <= maxBack && s > best {
+			best = s
+		}
+	}
+	return best
+}
+
+// nearestNaturalBoundary returns the closest natural boundary (scene cut
+// or quiet-run end) to t within maxDist seconds either way, or -1.
+func nearestNaturalBoundary(db []float64, scenes []float64, t, maxDist float64) float64 {
+	best, bestD := -1.0, maxDist+1.0
+	consider := func(b float64) {
+		if b < 0 {
+			return
+		}
+		if d := math.Abs(b - t); d <= maxDist && d < bestD {
+			best, bestD = b, d
+		}
+	}
+	for _, c := range scenes {
+		consider(c)
+	}
+	for _, s := range silenceEnds(db, 1.5) {
+		consider(s)
+	}
+	return best
+}
+
+// silenceResumes returns the time each quiet run ends, i.e. the moment
+// the next line starts — the natural place for a reel to open, so the
+// first line plays whole instead of starting mid-sentence or on dead air.
+func silenceResumes(db []float64, minQuiet float64) []float64 {
+	var out []float64
+	run := 0
+	for i := 0; i < len(db); i++ {
+		if db[i] < -48 {
+			run++
+			continue
+		}
+		if run > 0 && float64(run) >= minQuiet {
+			out = append(out, float64(i))
+		}
+		run = 0
+	}
+	return out
+}
+
+// nearestResumeBoundary returns the closest place dialogue resumes (a
+// line start after a quiet run, or a scene cut) to t within maxDist
+// seconds either way, or -1.
+func nearestResumeBoundary(db []float64, scenes []float64, t, maxDist float64) float64 {
+	best, bestD := -1.0, maxDist+1.0
+	consider := func(b float64) {
+		if b < 0 {
+			return
+		}
+		if d := math.Abs(b - t); d <= maxDist && d < bestD {
+			best, bestD = b, d
+		}
+	}
+	for _, c := range scenes {
+		consider(c)
+	}
+	for _, s := range silenceResumes(db, 1.5) {
+		consider(s)
+	}
+	return best
 }
 
 // nextNaturalBoundary returns the first natural boundary (scene cut,

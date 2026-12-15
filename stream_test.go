@@ -496,6 +496,64 @@ func TestPickStoryWholeScenes(t *testing.T) {
 	t.Logf("whole-scene summary: %d segments, %.0fs total: %+v", len(segs), total, segs)
 }
 
+// TestPickReelsWholeScenes: reels (long-to-short) must also open and
+// close on natural boundaries — a reel that starts mid-sentence is the
+// same defect as a story summary cutting mid-scene. The fixture is
+// line-level dialogue (5s lines, 2s pauses) like a real natok, so a
+// boundary is always within reach.
+func TestPickReelsWholeScenes(t *testing.T) {
+	dur := 600.0
+	db := make([]float64, int(dur)+2)
+	speech := make([]float64, int(dur)+2)
+	for i := range db {
+		db[i] = -60
+		speech[i] = -70
+	}
+	for s := 0.0; s < dur; s += 7 {
+		for j := int(s); j < int(s)+5 && j < len(db); j++ {
+			db[j] = -20
+			speech[j] = -18
+		}
+	}
+	cuts := []float64{150, 300, 450}
+	segs := pickReelSegments(db, speech, cuts, dur, 30, 4, nil)
+	if len(segs) != 4 {
+		t.Fatalf("want 4 reels, got %d: %+v", len(segs), segs)
+	}
+	atCut := func(x float64) bool {
+		for _, c := range cuts {
+			if math.Abs(c-x) < 2.5 {
+				return true
+			}
+		}
+		return false
+	}
+	for i, s := range segs {
+		if s.End-s.Start < 20 || s.End-s.Start > 45 {
+			t.Errorf("reel %d length %.1fs not ~30s: %+v", i, s.End-s.Start, s)
+		}
+		if i > 0 && s.Start < segs[i-1].End-1 {
+			t.Errorf("reels overlap: %+v then %+v", segs[i-1], s)
+		}
+		// start must be 0, a scene cut, or a line start (the second
+		// before it is quiet) — never mid-line
+		if s.Start != 0 && !atCut(s.Start) {
+			si := int(s.Start)
+			if si <= 0 || si >= len(db) || db[si-1] >= -48 {
+				t.Errorf("reel %d starts mid-line at %.1f", i, s.Start)
+			}
+		}
+		// end must be dur, a scene cut, or inside a pause
+		if s.End != dur && !atCut(s.End) {
+			e := int(s.End)
+			if e >= len(db) || (db[e] >= -48 && e > 0 && db[e-1] >= -48) {
+				t.Errorf("reel %d ends mid-line at %.1f", i, s.End)
+			}
+		}
+	}
+	t.Logf("whole-scene reels: %+v", segs)
+}
+
 // TestRefineSegmentNeverCrossesSceneCut: a silence dip after a scene
 // cut must not pull the segment end past the cut.
 func TestRefineSegmentNeverCrossesSceneCut(t *testing.T) {
