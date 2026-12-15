@@ -32,5 +32,11 @@
             android:name=".ServerService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <provider
+            android:name=".ApkFileProvider"
+            android:authorities="com.reelstudio.ai.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

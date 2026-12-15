@@ -840,7 +840,7 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 	u := User{
 		ID: store.NextUserID, Name: req.Name, Email: req.Email,
 		PassHash: hashPassword(req.Password), RecoveryHash: hashRecoveryCode(recoveryCode), Role: role, Plan: plan,
-		Settings:  UserSettings{Theme: "dark", Accent: "#8b5cf6", Lang: "bn", NotifySound: true},
+		Settings:  UserSettings{Theme: "light", Accent: "#0b7cff", Lang: "bn", NotifySound: true},
 		CreatedAt: time.Now().Format("2006-01-02"),
 	}
 	store.NextUserID++

@@ -9,6 +9,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Log;
 import android.webkit.CookieManager;
@@ -55,6 +57,11 @@ public class MainActivity extends Activity {
         setContentView(webView);
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
+        webView.addJavascriptInterface(new WebAppBridge(this), "Android");
+        // In-app self-update: silent check a few seconds after launch
+        // (only shows a dialog when a newer build actually exists).
+        new Handler(Looper.getMainLooper()).postDelayed(
+                () -> UpdateChecker.check(MainActivity.this, false), 4000);
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(true);
@@ -210,6 +217,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == UpdateChecker.REQUEST_UNKNOWN_SOURCES) {
+            UpdateChecker.onUnknownSourcesResult(this);
+            return;
+        }
         if (requestCode == FILE_CHOOSER_REQ && fileCallback != null) {
             Uri[] results = null;
             if (resultCode == RESULT_OK && data != null) {
