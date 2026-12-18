@@ -118,8 +118,10 @@ func wrapText(text string, px, maxW int) []string {
 	if cur != "" {
 		lines = append(lines, cur)
 	}
-	if len(lines) > 3 {
-		lines = lines[:3]
+	// Never silently drop words: allow up to 5 lines; callers that need
+	// fewer shrink the font instead (see composeStoryFrame).
+	if len(lines) > 5 {
+		lines = lines[:5]
 	}
 	return lines
 }
@@ -171,6 +173,15 @@ func rasterizeLine(out shaping.Output, px int) (*image.Alpha, int, int) {
 	}
 	r.Draw(mask, mask.Bounds(), image.White, image.Point{})
 	return mask, w, h
+}
+
+// captionFontSize shrinks the font until the text fits in maxLines lines,
+// so a long subtitle never gets cut off mid-sentence.
+func captionFontSize(text string, px, maxW, maxLines int) int {
+	for px > 22 && len(wrapText(text, px, maxW)) > maxLines {
+		px -= 2
+	}
+	return px
 }
 
 // renderTextPNG renders shaped text (white, black outline, translucent box)

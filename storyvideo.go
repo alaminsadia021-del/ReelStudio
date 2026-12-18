@@ -30,6 +30,7 @@ import (
 	"image/draw"
 	"image/png"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"os"
@@ -60,9 +61,9 @@ type StoryScene struct {
 	// (tts-female / tts-male / tts-story / …). Empty = use the video
 	// default. This is what keeps one character speaking in the same
 	// voice through the whole video: the voice is cast per line.
-	Voice string   `json:"voice,omitempty"`
-	Start float64  `json:"start,omitempty"` // SRT timing (seconds) — used to slice an uploaded voice
-	End   float64  `json:"end,omitempty"`
+	Voice string  `json:"voice,omitempty"`
+	Start float64 `json:"start,omitempty"` // SRT timing (seconds) — used to slice an uploaded voice
+	End   float64 `json:"end,omitempty"`
 }
 
 // voiceText is what is spoken and captioned for a scene.
@@ -243,7 +244,15 @@ func synthVoice(ctx context.Context, voice StoryVoice, text, outWav string) (flo
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return 0, fmt.Errorf("ভয়েস বানানো যায়নি: %s", strings.TrimSpace(stderr.String()))
+		// Include the exec error itself, not only stderr: on Android the
+		// engine can fail to start at all (permission denied) and then
+		// stderr is empty, which used to show a bare "ভয়েস বানানো যায়নি:".
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		log.Printf("synthVoice: engine %s failed: %v (stderr: %q)", eng, err, stderr.String())
+		return 0, fmt.Errorf("ভয়েস বানানো যায়নি: %s", msg)
 	}
 	d, err := wavDuration(outWav)
 	if err != nil || d <= 0 {
@@ -1578,6 +1587,9 @@ func composeStoryFrame(sc StoryScene, W, H int, withCaption bool, tmpDir string)
 		if fs > 60 {
 			fs = 60
 		}
+		// Shrink the caption font until the whole line fits in 4 lines —
+		// never cut words off mid-sentence.
+		fs = captionFontSize(sc.voiceText(), fs, W-70, 4)
 		pngPath := filepath.Join(tmpDir, "cap-preview.png")
 		if cw, ch, ok := renderTextPNG(sc.voiceText(), fs, W-70, pngPath); ok {
 			if f, err := os.Open(pngPath); err == nil {
@@ -1645,6 +1657,7 @@ func renderStoryScene(ctx context.Context, job *Job, asc alignedScene, tmpDir, s
 	if fs > 60 {
 		fs = 60
 	}
+	fs = captionFontSize(asc.Scene.voiceText(), fs, W-70, 4)
 	capPath := filepath.Join(tmpDir, "cap.png")
 	capOK := false
 	if cw, ch, ok := renderTextPNG(asc.Scene.voiceText(), fs, W-70, capPath); ok && cw > 0 && ch > 0 {
@@ -2062,9 +2075,9 @@ func handleStoryPreview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	W, H := dimsFor(req.Aspect, 480)
-	// preview at half size for speed
-	W, H = W/2, H/2
+	// Preview at full 720p: the old 480p-halved (240x427) preview looked
+	// torn/blurry when shown full-screen on a phone.
+	W, H := dimsFor(req.Aspect, 720)
 	tmpDir, _ := os.MkdirTemp("", "rs-story-preview-*")
 	defer os.RemoveAll(tmpDir)
 	type frame struct {

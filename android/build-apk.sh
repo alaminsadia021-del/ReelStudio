@@ -14,11 +14,14 @@ rm -rf $OUT && mkdir -p $OUT
 
 echo "=== Go engine (android/arm64) ==="
 cd ~/workspace/reelstudio
-GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w -X main.buildCode=5" -o $APP/jniLibs/arm64-v8a/libreelstudio.so .
+GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w -X main.buildCode=6" -o $APP/jniLibs/arm64-v8a/libreelstudio.so .
 cd ~/workspace/reelstudio-android
 
 echo "=== ffmpeg ==="
 cp build/prefix/bin/ffmpeg $APP/jniLibs/arm64-v8a/libffmpeg.so
+
+echo "=== espeak-ng (as native lib: Android 10+ only execs binaries from the native lib dir) ==="
+cp build/espeak-ng/build-android/src/espeak-ng $APP/jniLibs/arm64-v8a/libespeak-ng.so
 
 echo "=== resources ==="
 $BT/aapt2 compile --dir $APP/res -o $OUT/res.zip
@@ -27,7 +30,7 @@ $BT/aapt2 link -o $OUT/base.apk -I $ANDROID_JAR \
   -A $APP/assets \
   --java $OUT/gen \
   --min-sdk-version 24 --target-sdk-version 34 \
-  --version-code 5 --version-name 1.0.0 \
+  --version-code 6 --version-name 1.0.0 \
   $OUT/res.zip
 
 echo "=== java ==="
@@ -42,7 +45,7 @@ cp base.apk unsigned.apk
 mkdir -p lib/arm64-v8a
 cp $APP/jniLibs/arm64-v8a/*.so lib/arm64-v8a/
 zip -q unsigned.apk classes.dex
-zip -q -0 unsigned.apk lib/arm64-v8a/libreelstudio.so lib/arm64-v8a/libffmpeg.so
+zip -q -0 unsigned.apk lib/arm64-v8a/libreelstudio.so lib/arm64-v8a/libffmpeg.so lib/arm64-v8a/libespeak-ng.so
 $BT/zipalign -f 4 unsigned.apk aligned.apk
 
 echo "=== sign ==="

@@ -1061,6 +1061,7 @@ func downloadNative(ctx context.Context, job *Job, src string) error {
 		dur, _ = probeStreamDuration(info)
 	}
 	var lastErr error
+	var lastErrText string
 	for attempt := 1; attempt <= 3; attempt++ {
 		setJobProgress(job.ID, "downloading", "ভিডিও ডাউনলোড হচ্ছে…", 5)
 		args := []string{"-y"}
@@ -1081,9 +1082,13 @@ func downloadNative(ctx context.Context, job *Job, src string) error {
 		for _, v := range variants {
 			full := append(append([]string{}, args...), v...)
 			full = append(full, "-movflags", "+faststart", src)
-			_, lastErr = runFFmpegProgress(ctx, dur, full, func(frac float64) {
+			var errText string
+			errText, lastErr = runFFmpegProgress(ctx, dur, full, func(frac float64) {
 				setJobProgress(job.ID, "downloading", "ভিডিও ডাউনলোড হচ্ছে…", 5+frac*5)
 			})
+			if errText != "" {
+				lastErrText = errText
+			}
 			if lastErr == nil {
 				if _, serr := os.Stat(src); serr == nil {
 					ok = true
@@ -1100,15 +1105,61 @@ func downloadNative(ctx context.Context, job *Job, src string) error {
 			return nil
 		}
 		if attempt < 3 {
-			setJobProgress(job.ID, "downloading", "ইন্টারনেট নেই/ধীর — আবার চেষ্টা হচ্ছে…", 5)
+			// Stream URLs expire and YouTube may 403 one URL while a
+			// fresh extraction works — never retry the same dead URL.
+			// Refresh the URLs, and on the last retry drop to 720p.
+			setJobProgress(job.ID, "downloading", "লিংক আবার নেওয়া হচ্ছে…", 5)
+			if info2, ferr := fetchStreamInfoNative(ctx, job.Source); ferr == nil {
+				q := maxH
+				if attempt == 2 && q > 720 {
+					q = 720
+				}
+				if ms2 := info2.renderSource(q); ms2 != nil {
+					ms = ms2
+				}
+			}
 			select {
 			case <-ctx.Done():
 				return fmt.Errorf("বাতিল করা হয়েছে")
-			case <-time.After(10 * time.Second):
+			case <-time.After(5 * time.Second):
 			}
 		}
 	}
-	return fmt.Errorf("ডাউনলোড ব্যর্থ — লিংকটি আবার চেষ্টা করুন")
+	return fmt.Errorf("%s", friendlyFFmpegDownloadError(lastErrText, lastErr))
+}
+
+// friendlyFFmpegDownloadError turns raw ffmpeg stderr into a short Bengali
+// reason instead of the old bare "ডাউনলোড ব্যর্থ" with no cause.
+func friendlyFFmpegDownloadError(stderr string, err error) string {
+	m := stderr
+	if m == "" && err != nil {
+		m = err.Error()
+	}
+	switch {
+	case strings.Contains(m, "403") || strings.Contains(m, "Forbidden"):
+		return "ইউটিউব ডাউনলোড আটকে দিয়েছে (403) — কিছুক্ষণ পরে আবার চেষ্টা করুন, বা অন্য কোয়ালিটি (720p) দিয়ে দেখুন।"
+	case strings.Contains(m, "404") || strings.Contains(m, "Not Found"):
+		return "লিংকটা পাওয়া যায়নি (404)। লিংক ঠিক আছে কিনা দেখুন।"
+	case strings.Contains(m, "Connection refused") || strings.Contains(m, "Connection reset") || strings.Contains(m, "timed out") || strings.Contains(m, "Network is unreachable"):
+		return "ইন্টারনেট সংযোগে সমস্যা — নেট ঠিক হলে আবার চেষ্টা করুন।"
+	case strings.Contains(m, "Invalid data found") || strings.Contains(m, "Invalid argument"):
+		return "ভিডিওর ফরম্যাট পড়া যায়নি — অন্য লিংক বা 720p দিয়ে চেষ্টা করুন।"
+	case strings.Contains(m, "No such file") || strings.Contains(m, "Permission denied"):
+		return "ফোনে ফাইল লেখা যায়নি — স্টোরেজ অনুমতি দেখুন।"
+	}
+	// Last meaningful stderr line, trimmed, so the user sees the real cause.
+	lines := strings.Split(strings.TrimSpace(m), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if l == "" || strings.HasPrefix(l, "frame=") || strings.HasPrefix(l, "size=") {
+			continue
+		}
+		if len(l) > 200 {
+			l = l[:200]
+		}
+		return "ডাউনলোড ব্যর্থ: " + l
+	}
+	return "ডাউনলোড ব্যর্থ — লিংকটি আবার চেষ্টা করুন"
 }
 
 func recordLiveFromInfo(ctx context.Context, job *Job, src string, info *streamInfo) error {

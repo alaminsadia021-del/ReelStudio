@@ -328,10 +328,10 @@ h2{font-size:19px}
     <section class="view on" id="view-dashboard">
       <div id="pendingBanner"></div>
       <div class="grid4">
-        <div class="card"><div class="stat-num" id="stJobs">0</div><div class="stat-lbl" data-i18n="st_videos">মোট ভিডিও</div></div>
-        <div class="card"><div class="stat-num" id="stOutputs">0</div><div class="stat-lbl" data-i18n="st_reels">তৈরি রিলস</div></div>
-        <div class="card"><div class="stat-num" id="stToday">0</div><div class="stat-lbl" data-i18n="st_today">আজকের কাজ</div></div>
-        <div class="card"><div class="stat-num grad" id="stPlan">Free</div><div class="stat-lbl" data-i18n="st_plan">আপনার প্ল্যান</div></div>
+        <div class="card" style="cursor:pointer" onclick="gotoJobs('all')" title="সব ভিডিও দেখুন"><div class="stat-num" id="stJobs">0</div><div class="stat-lbl" data-i18n="st_videos">মোট ভিডিও</div></div>
+        <div class="card" style="cursor:pointer" onclick="gotoJobs('done')" title="তৈরি ভিডিও দেখুন"><div class="stat-num" id="stOutputs">0</div><div class="stat-lbl" data-i18n="st_reels">তৈরি রিলস</div></div>
+        <div class="card" style="cursor:pointer" onclick="gotoJobs('today')" title="আজকের ভিডিও দেখুন"><div class="stat-num" id="stToday">0</div><div class="stat-lbl" data-i18n="st_today">আজকের কাজ</div></div>
+        <div class="card" style="cursor:pointer" onclick="showView('plans')" title="প্ল্যান দেখুন"><div class="stat-num grad" id="stPlan">Free</div><div class="stat-lbl" data-i18n="st_plan">আপনার প্ল্যান</div></div>
       </div>
       <div class="card mt">
         <div class="between"><h3 data-i18n="quick_create">⚡ দ্রুত রিলস বানাও</h3><span class="chip chip-acc">YouTube · Facebook · Instagram · TikTok · Live</span></div>
@@ -567,7 +567,7 @@ h2{font-size:19px}
 
     <!-- JOBS / HISTORY -->
     <section class="view" id="view-jobs">
-      <div class="between mb"><h3 data-i18n="history_title">রেন্ডারিং হিস্ট্রি</h3><div class="seg" id="jobFilter"><button class="on" data-v="all">সব</button><button data-v="active">চলমান</button><button data-v="done">সম্পন্ন</button><button data-v="error">সমস্যা</button></div></div>
+      <div class="between mb"><h3 data-i18n="history_title">রেন্ডারিং হিস্ট্রি</h3><div class="seg" id="jobFilter"><button class="on" data-v="all">সব</button><button data-v="active">চলমান</button><button data-v="done">সম্পন্ন</button><button data-v="today">আজকের</button><button data-v="error">সমস্যা</button></div></div>
       <div id="jobsList"></div>
     </section>
 
@@ -585,8 +585,8 @@ h2{font-size:19px}
     <!-- ANALYTICS -->
     <section class="view" id="view-analytics">
       <div class="grid4">
-        <div class="card"><div class="stat-num" id="anJobs">0</div><div class="stat-lbl" data-i18n="an_jobs">মোট কাজ</div></div>
-        <div class="card"><div class="stat-num" id="anOutputs">0</div><div class="stat-lbl" data-i18n="an_outputs">মোট ভিডিও তৈরি</div></div>
+        <div class="card" style="cursor:pointer" onclick="gotoJobs('all')"><div class="stat-num" id="anJobs">0</div><div class="stat-lbl" data-i18n="an_jobs">মোট কাজ</div></div>
+        <div class="card" style="cursor:pointer" onclick="gotoJobs('done')"><div class="stat-num" id="anOutputs">0</div><div class="stat-lbl" data-i18n="an_outputs">মোট ভিডিও তৈরি</div></div>
         <div class="card"><div class="stat-num" id="anSuccess">0%</div><div class="stat-lbl" data-i18n="an_success">সফলতার হার</div></div>
         <div class="card"><div class="stat-num" id="anViews">0</div><div class="stat-lbl" data-i18n="an_views">মোট ভিউ (পাবলিশ করা)</div></div>
       </div>
@@ -1044,12 +1044,17 @@ async function loadDashboard(quiet){
     $('dashJobs').innerHTML=jobs.length?jobs.slice(0,5).map(jobCardHTML).join(''):'<p class="muted">এখনো কোনো কাজ নেই — উপরে লিংক দিয়ে প্রথম রিলস বানান!</p>';
   }catch(e){if(!quiet)toast(e.message)}
 }
+function gotoJobs(f){
+  document.querySelectorAll('#jobFilter button').forEach(x=>x.classList.toggle('on',x.dataset.v===f));
+  showView('jobs');
+}
 async function loadJobs(quiet){
   try{
     const d=await api('/api/jobs'); let jobs=d.jobs||[];
     const f=document.querySelector('#jobFilter button.on').dataset.v;
     if(f==='active')jobs=jobs.filter(j=>['queued','downloading','analyzing','rendering'].includes(j.status));
     if(f==='done')jobs=jobs.filter(j=>j.status==='done');
+    if(f==='today'){const t=new Date();const td=t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');jobs=jobs.filter(j=>(j.createdAt||'').startsWith(td));}
     if(f==='error')jobs=jobs.filter(j=>j.status==='error');
     $('jobsList').innerHTML=jobs.length?jobs.map(jobCardHTML).join(''):'<div class="card"><p class="muted">এখানে কিছু নেই।</p></div>';
   }catch(e){if(!quiet)toast(e.message)}

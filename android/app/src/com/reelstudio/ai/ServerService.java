@@ -224,7 +224,15 @@ public class ServerService extends Service {
                 bin, "-port", "8770", "-data", dataDir.getAbsolutePath(), "-no-browser");
         Map<String, String> env = pb.environment();
         env.put("RS_FFMPEG", new File(nativeDir, "libffmpeg.so").getAbsolutePath());
-        if (espeakBin.canExecute()) {
+        // espeak-ng ships as a native library (libespeak-ng.so) because
+        // Android 10+ refuses to exec binaries from the app files dir
+        // (SELinux) — that is why voice synthesis failed with an empty
+        // error on the phone while it worked under qemu. The files-dir
+        // copy stays only as a fallback for older installs.
+        File nativeEspeak = new File(nativeDir, "libespeak-ng.so");
+        if (nativeEspeak.canExecute()) {
+            env.put("RS_ESPEAK", nativeEspeak.getAbsolutePath());
+        } else if (espeakBin.canExecute()) {
             env.put("RS_ESPEAK", espeakBin.getAbsolutePath());
         }
         if (new File(espeakData, "phondata").exists()) {
